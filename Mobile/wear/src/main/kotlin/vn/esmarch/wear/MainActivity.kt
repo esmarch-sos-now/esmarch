@@ -47,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.*
 import kotlinx.coroutines.*
@@ -124,10 +125,12 @@ class MainActivity : ComponentActivity() {
     LaunchedEffect(page) { if (page == "home" || page == "sos") runCatching { bridge.connectedDevices() }.onSuccess { peers = it } }
     BackHandler(page != "home") { page = "home" }
     val listState = rememberScalingLazyListState()
+    // The CPR page has its own list, so the position indicator must follow that list while it is shown
+    val cprListState = rememberScalingLazyListState()
     LaunchedEffect(page, session?.step) { listState.scrollToItem(0) }
-    Scaffold(Modifier.background(Color.Black), timeText = { TimeText() }, positionIndicator = { PositionIndicator(listState) },
+    Scaffold(Modifier.background(Color.Black), timeText = { TimeText() }, positionIndicator = { PositionIndicator(if (page == "cpr") cprListState else listState) },
         vignette = { Vignette(vignettePosition = VignettePosition.TopAndBottom) }) {
-        if (page == "cpr") WearCpr { page = "home" }
+        if (page == "cpr") WearCpr(cprListState) { page = "home" }
         else ScalingLazyColumn(Modifier.fillMaxSize().background(Color.Black), state = listState,
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             when (page) {
@@ -275,7 +278,7 @@ private val WaveEasing = CubicBezierEasing(0f, 0f, .58f, 1f)
     }
 }
 
-@Composable private fun WearCpr(back: () -> Unit) {
+@Composable private fun WearCpr(listState: ScalingLazyListState, back: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -294,7 +297,7 @@ private val WaveEasing = CubicBezierEasing(0f, 0f, .58f, 1f)
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); metronome.stop() }
     }
-    ScalingLazyColumn(Modifier.fillMaxSize().background(Color.Black), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 30.dp),
+    ScalingLazyColumn(Modifier.fillMaxSize().background(Color.Black), state = listState, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 30.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("NHỊP CPR", color = BrandYellow, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = .08.em) }
         item {
