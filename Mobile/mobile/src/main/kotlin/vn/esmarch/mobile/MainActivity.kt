@@ -135,7 +135,8 @@ class MainActivity : ComponentActivity() {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    BackHandler(stack.size > 1 || page != Routes.SOS) { back() }
+    // On onboarding, Back leaves the app instead of skipping onboarding without saving it
+    BackHandler(page != Routes.ONBOARDING && (stack.size > 1 || page != Routes.SOS)) { back() }
     // The 3D guide draws its own bar (back, title, 115) and takes the whole screen, as on the web
     val chrome = page != Routes.ONBOARDING && page != Routes.GUIDE_3D
     val imeVisible = WindowInsets.isImeVisible
