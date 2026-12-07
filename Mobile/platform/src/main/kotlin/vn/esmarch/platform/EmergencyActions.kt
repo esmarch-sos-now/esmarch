@@ -54,20 +54,35 @@ object EmergencyActions {
         if (context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
             context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
         val manager = context.getSystemService(LocationManager::class.java)
-        val provider = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-            .firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) } ?: return null
-        return withTimeoutOrNull(15_000) {
-            suspendCancellableCoroutine { continuation ->
-                val cancellation = CancellationSignal()
-                continuation.invokeOnCancellation { cancellation.cancel() }
-                runCatching {
-                    LocationManagerCompat.getCurrentLocation(manager, provider, cancellation, ContextCompat.getMainExecutor(context)) { result ->
-                        if (continuation.isActive) continuation.resume(result)
-                    }
-                }.onFailure { if (continuation.isActive) continuation.resume(null) }
+        val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        // Fast providers first; GPS still gets a chance when they return no fix (e.g. outdoors without Wi-Fi or cell location)
+        val providers = buildList {
+            if (android.os.Build.VERSION.SDK_INT >= 31) add(LocationManager.FUSED_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+            if (fine) add(LocationManager.GPS_PROVIDER)
+        }.filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
+        if (providers.isEmpty()) return null
+        // One overall budget; a fast provider only gets part of it so GPS keeps time for a cold fix
+        return withTimeoutOrNull(25_000) {
+            for (provider in providers) {
+                val budget = if (provider == LocationManager.GPS_PROVIDER) 25_000L else 8_000L
+                withTimeoutOrNull(budget) { currentFrom(context, manager, provider) }?.let { return@withTimeoutOrNull it }
             }
+            null
         }
     }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun currentFrom(context: Context, manager: LocationManager, provider: String): Location? =
+        suspendCancellableCoroutine { continuation ->
+            val cancellation = CancellationSignal()
+            continuation.invokeOnCancellation { cancellation.cancel() }
+            runCatching {
+                LocationManagerCompat.getCurrentLocation(manager, provider, cancellation, ContextCompat.getMainExecutor(context)) { result ->
+                    if (continuation.isActive) continuation.resume(result)
+                }
+            }.onFailure { if (continuation.isActive) continuation.resume(null) }
+        }
 
     fun validEndpoint(raw: String): Boolean = runCatching {
         val uri = URI(raw.trim())
