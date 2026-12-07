@@ -56,11 +56,29 @@ object FirstAid {
 
     /** No confidence percentages or default diagnosis on unknown/ambiguous speech. */
     fun classify(text: String): List<Scenario> {
-        val input = normalize(text)
-        if (input.isBlank()) return emptyList()
-        val scores = scenarios.map { scenario -> scenario to scenario.keywords.count { input.contains(normalize(it)) } }
+        val input = words(text)
+        if (input.isEmpty()) return emptyList()
+        val scores = scenarios.map { scenario -> scenario to scenario.keywords.count { containsPhrase(input, words(it)) } }
         val best = scores.maxOf { it.second }
         return if (best == 0) emptyList() else scores.filter { it.second == best }.map { it.first }
+    }
+
+    /** Lowercase NFC words, split on anything that is not a letter or digit. */
+    private fun words(text: String): List<String> =
+        Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFC).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+
+    /**
+     * Whole-word phrase match. An accented input word must match the keyword exactly ("học" is not "hóc",
+     * "khóc" is not "hóc"); a word typed without accents matches the keyword with its accents removed.
+     */
+    private fun containsPhrase(input: List<String>, phrase: List<String>): Boolean {
+        if (phrase.isEmpty() || phrase.size > input.size) return false
+        return (0..input.size - phrase.size).any { start ->
+            phrase.indices.all { i ->
+                val word = input[start + i]
+                word == phrase[i] || (normalize(word) == word && word == normalize(phrase[i]))
+            }
+        }
     }
 }
 
