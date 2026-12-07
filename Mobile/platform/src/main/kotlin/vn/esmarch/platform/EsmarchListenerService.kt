@@ -32,9 +32,11 @@ class EsmarchListenerService : WearableListenerService() {
         when (event.path) {
             WearBridge.SOS_PATH -> if (!WearBridge.isWatch(this)) {
                 preferences.edit().putString("pending_sos", id).putLong("pending_sos_at", System.currentTimeMillis()).apply()
-                notifyPhone()
-                // This acknowledgement means receipt by Esmarch, never dispatch of an ambulance.
-                Wearable.getMessageClient(this).sendMessage(event.sourceNodeId, WearBridge.ACK_PATH, event.data)
+                val shown = notifyPhone()
+                // Acknowledge only when the user can see the request: a posted notification or the app on screen
+                // (its pending SOS dialog). Otherwise the watch times out and tells the user to call 115 directly.
+                // The acknowledgement means receipt by Esmarch, never dispatch of an ambulance.
+                if (shown || AppVisibility.visible) Wearable.getMessageClient(this).sendMessage(event.sourceNodeId, WearBridge.ACK_PATH, event.data)
             }
             WearBridge.ACK_PATH -> if (id == preferences.getString("sos_request", null)) {
                 preferences.edit().putString("sos_ack", id).apply()
@@ -42,16 +44,23 @@ class EsmarchListenerService : WearableListenerService() {
         }
     }
 
-    private fun notifyPhone() {
+    /** Posts the SOS notification; returns false when it cannot be shown (no permission or launcher intent). */
+    private fun notifyPhone(): Boolean {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("watch_sos", "Yêu cầu từ đồng hồ", NotificationManager.IMPORTANCE_HIGH))
-        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        val intent = packageManager.getLaunchIntentForPackage(packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP) ?: return
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        val intent = packageManager.getLaunchIntentForPackage(packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP) ?: return false
         val pending = PendingIntent.getActivity(this, 115, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = android.app.Notification.Builder(this, "watch_sos")
             .setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("Esmarch · SOS từ đồng hồ")
             .setContentText("Mở để gọi 115. Chưa có cuộc gọi hay điều phối cấp cứu.")
             .setContentIntent(pending).setAutoCancel(true).build()
         manager.notify(115, notification)
+        return manager.areNotificationsEnabled()
     }
+}
+
+/** Whether the phone app is on screen; set by the activity so watch SOS requests can be acknowledged. */
+object AppVisibility {
+    @Volatile var visible = false
 }

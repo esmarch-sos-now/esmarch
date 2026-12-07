@@ -39,6 +39,10 @@ class MainActivity : ComponentActivity() {
         )
         setContent { EsmarchApp() }
     }
+
+    // While the app is on screen a watch SOS shows as an in-app dialog, so it can be acknowledged without a notification
+    override fun onStart() { super.onStart(); AppVisibility.visible = true }
+    override fun onStop() { AppVisibility.visible = false; super.onStop() }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -185,6 +189,8 @@ class MainActivity : ComponentActivity() {
                         Routes.ONBOARDING -> LandingOnboardingScreen {
                             prefs.edit().putBoolean("onboarded", true).apply()
                             resetTo(Routes.SOS)
+                            // Ask once up front so a watch SOS can reach the user while the app is closed
+                            if (android.os.Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                         Routes.SOS -> SosScreen(session, { sosDialog = true; navigate(Routes.FACILITIES) },
                             { navigate(Routes.GUIDE) }, { navigate(Routes.HELPERS) }, { navigate(Routes.GUIDE_STEPS) })
