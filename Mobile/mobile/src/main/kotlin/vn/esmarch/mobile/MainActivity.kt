@@ -65,12 +65,19 @@ class MainActivity : ComponentActivity() {
     var session by remember { mutableStateOf(store.session()) }
     var pendingSos by remember { mutableStateOf<String?>(null) }
     var selectedId by rememberSaveable { mutableStateOf("cardiac") }
+    var guideId by rememberSaveable { mutableStateOf(Guides3D.all.first().id) }
     var transcript by rememberSaveable { mutableStateOf("") }
+    // Bumped on every recognised utterance so the assistant answers the same words said twice
+    var heard by rememberSaveable { mutableIntStateOf(0) }
+    var heardHandled by rememberSaveable { mutableIntStateOf(0) }
+    var listening by remember { mutableStateOf(false) }
     var endpoint by rememberSaveable { mutableStateOf(prefs.getString("backend", "") ?: "") }
     var location by remember { mutableStateOf<Location?>(null) }
     var locationLoading by remember { mutableStateOf(false) }
-    var sending by remember { mutableStateOf(false) }
-    var alertReceipt by remember { mutableStateOf<String?>(null) }
+    // The last location request ended without a position (denied or unavailable)
+    var locationFailed by remember { mutableStateOf(false) }
+    // SOS tapped: the facilities page opens with the 115 dialog (web /app/co-so-y-te?sos=1)
+    var sosDialog by rememberSaveable { mutableStateOf(false) }
     var voiceReady by remember { mutableStateOf(false) }
     val speaker = remember { GuidanceSpeaker(context) { voiceReady = it } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -94,18 +101,20 @@ class MainActivity : ComponentActivity() {
             locationLoading = true
             location = EmergencyActions.currentLocation(context)
             locationLoading = false
+            locationFailed = location == null
             if (location == null) notice("Chưa lấy được vị trí hiện tại. Bật định vị và thử lại; bạn vẫn có thể gọi 115.")
         }
     }
     val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result.values.any { it }) loadLocation() else notice("Chưa có quyền vị trí. Bạn có thể mô tả địa chỉ khi gọi 115.")
+        if (result.values.any { it }) loadLocation() else { locationFailed = true; notice("Chưa có quyền vị trí. Bạn có thể mô tả địa chỉ khi gọi 115.") }
     }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         notice(if (allowed) "Đã bật thông báo yêu cầu từ đồng hồ." else "Thông báo chưa được cấp quyền. Mở Esmarch để xem yêu cầu từ đồng hồ.")
     }
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        listening = false
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!text.isNullOrBlank()) { transcript = text; navigate(Routes.ASSISTANT_RESULT) }
+        if (!text.isNullOrBlank()) { transcript = text; heard++; if (navParent(page) != Routes.ASSISTANT) navigate(Routes.ASSISTANT) }
         else notice("Chưa nhận được lời nói. Bạn có thể nhập mô tả hoặc chọn tình huống.")
     }
     DisposableEffect(Unit) {
@@ -127,16 +136,19 @@ class MainActivity : ComponentActivity() {
         onDispose { lifecycle.removeObserver(observer) }
     }
     BackHandler(stack.size > 1 || page != Routes.SOS) { back() }
-    val chrome = page != Routes.ONBOARDING
+    // The 3D guide draws its own bar (back, title, 115) and takes the whole screen, as on the web
+    val chrome = page != Routes.ONBOARDING && page != Routes.GUIDE_3D
     val imeVisible = WindowInsets.isImeVisible
     fun listen() {
+        listening = true
         runCatching { speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Mô tả tình huống cần sơ cứu")
-        }) }.onFailure { notice("Thiết bị chưa có nhận dạng giọng nói. Hãy nhập mô tả bên dưới.") }
+        }) }.onFailure { listening = false; notice("Thiết bị chưa có nhận dạng giọng nói. Hãy nhập mô tả bên dưới.") }
     }
     fun requestLocation() {
+        locationFailed = false
         locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
     fun endGuide() {
@@ -145,33 +157,21 @@ class MainActivity : ComponentActivity() {
         scope.launch { runCatching { bridge.publish(end) } }
         resetTo(Routes.SOS)
     }
-    fun sendAlert() {
-        val currentLocation = location
-        if (currentLocation == null || android.os.SystemClock.elapsedRealtimeNanos() - currentLocation.elapsedRealtimeNanos > 120_000_000_000L) {
-            location = null; notice("Vị trí chưa có hoặc đã quá 2 phút. Hãy lấy lại vị trí trước khi gửi.")
-        } else scope.launch {
-            sending = true; alertReceipt = null
-            runCatching { EmergencyActions.sendAlert(endpoint, selectedId, currentLocation) }
-                .onSuccess { alertReceipt = it }
-                .onFailure { notice(it.message ?: "Chưa xác minh được kết quả gửi. Kiểm tra máy chủ trước khi thử lại.") }
-            sending = false
-        }
+    fun setLarge(value: Boolean) { large = value; prefs.edit().putBoolean("large_text", value).apply() }
+    fun setCalm(value: Boolean) { calm = value; prefs.edit().putBoolean("calm", value).apply() }
+    // The settings screens validate the URL (EmergencyActions.validEndpoint) before calling this
+    fun saveEndpoint(value: String) { endpoint = value; prefs.edit().putString("backend", value).apply() }
+    fun askNotifications() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else notice("Thiết bị này không cần cấp quyền thông báo riêng.")
     }
-    @Composable fun SettingsPage() = SettingsScreen(large, calm, endpoint, { value -> large = value; prefs.edit().putBoolean("large_text", value).apply() },
-        { value -> calm = value; prefs.edit().putBoolean("calm", value).apply() }, { endpoint = it }, {
-            if (endpoint.isBlank() || EmergencyActions.validEndpoint(endpoint)) {
-                prefs.edit().putString("backend", endpoint.trim()).apply(); notice("Đã lưu cấu hình máy chủ.")
-            } else notice("Dùng địa chỉ HTTPS hợp lệ, ví dụ https://api.example.com")
-        }, {
-            if (android.os.Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-            else notice("Thiết bị này không cần cấp quyền thông báo riêng.")
-        }, { EmergencyActions.launch(context, Intent("com.android.settings.TTS_SETTINGS")) })
+    fun openTts() { EmergencyActions.launch(context, Intent("com.android.settings.TTS_SETTINGS")) }
 
     EsmarchTheme(large) {
         Box(Modifier.fillMaxSize().background(Paper)) {
             Column(Modifier.fillMaxSize()) {
                 if (chrome) AppHeader(onLogoClick = { resetTo(Routes.SOS) })
-                if (page in subRoutes) BackBar(subPageTitle(page, current), ::back)
+                if (chrome && page in subRoutes) BackBar(subPageTitle(page, current), ::back)
                 // The floating bottom bar covers the last BottomNavReserve of the screen; keep content above it
                 val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val bottom = when {
@@ -181,36 +181,33 @@ class MainActivity : ComponentActivity() {
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().then(bottom)) {
                     when (page) {
-                        Routes.ONBOARDING -> OnboardingScreen {
+                        Routes.ONBOARDING -> LandingOnboardingScreen {
                             prefs.edit().putBoolean("onboarded", true).apply()
                             resetTo(Routes.SOS)
                         }
-                        Routes.SOS -> HomeScreen(calm, session, ::call, ::navigate, ::startScenario)
-                        Routes.FACILITIES -> AppPlaceholderScreen("Cơ sở y tế gần nhất",
-                            "Danh sách bệnh viện, cơ sở y tế gần vị trí hiện tại kèm số điện thoại để gọi khi không liên lạc được 115, cùng nút chỉ đường.", onCall = ::call)
-                        Routes.GUIDE -> ScenariosScreen(::startScenario)
-                        Routes.GUIDE_STEPS -> GuideScreen(current, session?.step ?: 0, voiceReady,
-                            { if (!speaker.speak(current.steps[session?.step ?: 0].instruction)) notice("Thiết bị chưa có giọng đọc tiếng Việt. Bạn có thể cài trong mục Chuyển văn bản thành giọng nói của Android.") },
+                        Routes.SOS -> SosScreen(session, { sosDialog = true; navigate(Routes.FACILITIES) },
+                            { navigate(Routes.GUIDE) }, { navigate(Routes.HELPERS) }, { navigate(Routes.GUIDE_STEPS) })
+                        Routes.FACILITIES -> FacilitiesScreen(sosDialog, { sosDialog = false }, location, locationLoading, locationFailed,
+                            endpoint, ::requestLocation, ::call, ::notice)
+                        Routes.GUIDE -> SituationScreen({ id -> guideId = id; navigate(Routes.GUIDE_3D) }, ::startScenario,
+                            { navigate(Routes.ASSISTANT) }, ::call)
+                        Routes.GUIDE_STEPS -> GuideStepsScreen(current, session?.step ?: 0, voiceReady,
+                            { text, asked -> if (!speaker.speak(text) && asked) notice("Thiết bị chưa có giọng đọc tiếng Việt. Bạn có thể cài trong mục Chuyển văn bản thành giọng nói của Android.") },
                             { step -> updateStep(step) }, { navigate(Routes.CPR) }, ::call, ::endGuide)
-                        Routes.GUIDE_3D -> AppPlaceholderScreen("Hướng dẫn sơ cứu",
-                            "Chọn hoặc mô tả tình huống để mở ngay hướng dẫn 3D có giọng đọc từng bước.", comingSoon = true, onCall = ::call)
-                        Routes.CPR -> CprScreen(calm, ::call)
-                        Routes.ASSISTANT -> VoiceScreen(transcript, { transcript = it }, ::listen,
-                            { navigate(Routes.ASSISTANT_RESULT) }, { navigate(Routes.GUIDE) })
-                        Routes.ASSISTANT_RESULT -> ResultScreen(transcript, ::startScenario) { navigate(Routes.GUIDE) }
-                        Routes.PRACTICE -> LearnScreen(prefs.getInt("quiz_best", 0), ::startScenario) { navigate(Routes.QUIZ) }
-                        Routes.QUIZ -> QuizScreen { score -> prefs.edit().putInt("quiz_best", maxOf(score, prefs.getInt("quiz_best", 0))).apply() }
-                        Routes.HELPERS -> CommunityScreen(location, locationLoading, sending, alertReceipt, endpoint.isNotBlank(), selectedId,
-                            { selectedId = it }, ::requestLocation,
-                            { if (!EmergencyActions.share(context, location)) notice("Không tìm thấy ứng dụng chia sẻ.") },
-                            ::sendAlert, { navigate(Routes.SETTINGS) }, ::call)
-                        // Not verified yet: the web shows the supporter sign-up page (onboardingCopy)
-                        Routes.SUPPORTER -> if (verifiedSupporter) AppPlaceholderScreen("Sẵn sàng hỗ trợ", null, comingSoon = true, onCall = ::call)
-                            else AppPlaceholderScreen("Đăng ký làm người hỗ trợ",
-                                "Người hỗ trợ nhận yêu cầu từ người cần giúp ở gần và đến tận nơi sơ cứu trong lúc chờ xe cấp cứu. Để bảo đảm an toàn cho người được giúp, chúng tôi chỉ nhận người đã học xong khóa sơ cứu của SOS NOW và được quản trị viên xác minh.",
-                                onCall = ::call)
-                        Routes.DEVICES -> DevicesScreen(bridge, { navigate(Routes.GUIDE_STEPS) }, session)
-                        else -> SettingsPage() // Routes.ACCOUNT and Routes.SETTINGS
+                        Routes.GUIDE_3D -> Guide3DScreen(guideId, ::back, ::call)
+                        Routes.CPR -> CprRhythmScreen(calm, ::call)
+                        Routes.ASSISTANT, Routes.ASSISTANT_RESULT -> AssistantScreen(transcript, heard, heardHandled, { heardHandled = it }, listening, calm, ::listen,
+                            ::startScenario, { navigate(Routes.GUIDE) }, ::call, { resetTo(Routes.SOS) }, speaker::speak, speaker::stop)
+                        Routes.PRACTICE -> PracticeScreen(prefs, prefs.getInt("quiz_best", 0), quizQuestions.size, { navigate(Routes.QUIZ) }, speaker::speak)
+                        Routes.QUIZ -> CourseQuizScreen(prefs.getInt("quiz_best", 0), { score -> prefs.edit().putInt("quiz_best", maxOf(score, prefs.getInt("quiz_best", 0))).apply() })
+                        Routes.HELPERS -> FindHelpersScreen(location, locationLoading, endpoint, calm, ::requestLocation, ::call,
+                            { navigate(Routes.FACILITIES) }, { resetTo(Routes.SUPPORTER) })
+                        Routes.SUPPORTER -> SupporterScreen(verifiedSupporter, { resetTo(Routes.ACCOUNT) }, ::call)
+                        Routes.DEVICES -> WatchDevicesScreen({ bridge.connectedDevices() }, session?.step, { navigate(Routes.GUIDE_STEPS) })
+                        Routes.ACCOUNT -> AccountScreen(signedIn, large, calm, endpoint, ::setLarge, ::setCalm, ::saveEndpoint,
+                            ::askNotifications, ::openTts, { navigate(Routes.DEVICES) }, ::call)
+                        else -> AppSettingsScreen(large, calm, endpoint, ::setLarge, ::setCalm, ::saveEndpoint, // Routes.SETTINGS
+                            ::askNotifications, ::openTts, { navigate(Routes.DEVICES) }, ::call)
                     }
                 }
             }
