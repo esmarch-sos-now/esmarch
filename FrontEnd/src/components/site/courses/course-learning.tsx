@@ -622,6 +622,25 @@ function VideoPlayer({ courseId, lesson, onLesson }: { courseId: string; lesson:
 // previous lesson is never shown.
 type LoadedQuiz = { lessonId: string; quiz: LessonQuiz; status?: undefined } | { lessonId: string; quiz: null; status: number };
 
+// The last quiz token of each lesson: sent with the next request so the server avoids the questions it asked
+const lastQuizKey = (courseId: string, lessonId: string) => `sos-now-quiz-last:${courseId}:${lessonId}`;
+
+function readLastQuiz(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function saveLastQuiz(key: string, token: string) {
+  try {
+    localStorage.setItem(key, token);
+  } catch {
+    // Storage blocked (private mode): the next set may then repeat some questions.
+  }
+}
+
 export function QuizPanel({
   courseId,
   lesson,
@@ -665,16 +684,21 @@ export function QuizPanel({
   const current = loaded?.lessonId === lessonId ? loaded : null;
   const quiz = current?.quiz ?? null;
 
-  // Every GET returns a new random set of questions, so this also serves "try another set"
+  // Every GET returns a new random set of questions, avoiding those of the previous set, so this also serves "try
+  // another set"
   const loadQuiz = useCallback(async () => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const request = ++requestRef.current;
+    const lastKey = lastQuizKey(courseId, lessonId);
+    const previous = readLastQuiz(lastKey);
     let next: LoadedQuiz;
     try {
-      const response = await authFetch(quizUrl, { signal: controller.signal });
+      const target = previous ? `${quizUrl}?previous=${encodeURIComponent(previous)}` : quizUrl;
+      const response = await authFetch(target, { signal: controller.signal });
       const body = response.ok ? ((await response.json()) as LessonQuiz) : null;
+      if (body?.token) saveLastQuiz(lastKey, body.token);
       // An empty set cannot be passed; treat it like the server's "no questions for this lesson" (503)
       next = body && body.questions.length > 0
         ? { lessonId, quiz: body }
@@ -690,7 +714,7 @@ export function QuizPanel({
     setResult(null);
     setError("");
     setBusy(false);
-  }, [authFetch, quizUrl, lessonId]);
+  }, [authFetch, quizUrl, courseId, lessonId]);
 
   useEffect(() => {
     void loadQuiz();
