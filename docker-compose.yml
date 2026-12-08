@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: esmarch
       POSTGRES_PASSWORD: esmarch
       POSTGRES_DB: esmarch
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"] # local only: the dev credentials above must not be reachable from the network
     volumes:
       # Postgres 18+ images keep data under /var/lib/postgresql/<major> (mount the parent dir).
       - pgdata:/var/lib/postgresql
@@ -37,7 +37,9 @@ services:
       # Requests arrive via the Next proxy: trust its X-Forwarded-For so rate limits apply per real client.
       # Dev/compose only. In production restrict this to the proxy's address.
       FORWARDED_ALLOW_IPS: "*"
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"] # local only; the browser reaches it through the frontend proxy
+    # Dev only: the source is mounted below, so reload on change (the image itself runs without --reload).
+    command: ["sh", "-c", "python -m app.deploy && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log --reload"]
     depends_on:
       db: { condition: service_healthy }
     volumes:
