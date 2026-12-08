@@ -51,12 +51,17 @@ import kotlin.math.roundToInt
  * Android implementation of [AppPlatform] for one activity. Create it in `onCreate` and pass it to
  * [vn.esmarch.mobile.EsmarchApp]; it starts other apps from the activity and keeps the app preferences in the
  * SharedPreferences file "esmarch" shared with the watch listener service of :platform.
+ *
+ * [defaultBackendUrl] comes from the app module's build configuration (ESMARCH_BACKEND_URL, https only); empty when
+ * the build has none, in which case the user enters the address in the app.
  */
-class AndroidPlatform(private val activity: ComponentActivity) : AppPlatform {
+class AndroidPlatform(
+    private val activity: ComponentActivity,
+    override val defaultBackendUrl: String = "",
+) : AppPlatform {
     private val context: Context get() = activity
 
     override val isIos = false
-    override val defaultBackendUrl = ""
     override val prefs: KeyValueStore = SharedPreferencesStore(SessionStore(activity).preferences)
     override val supportPrefs: KeyValueStore =
         SharedPreferencesStore(activity.getSharedPreferences("esmarch_support", Context.MODE_PRIVATE))

@@ -17,7 +17,7 @@ class MainActivity : ComponentActivity() {
             // Dark scrim only where the system cannot draw dark navigation icons (API 26)
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.argb(0x80, 0x1B, 0x1B, 0x1B))
         )
-        val platform = AndroidPlatform(this)
+        val platform = AndroidPlatform(this, defaultBackendUrl = BuildConfig.BACKEND_URL)
         setContent { EsmarchApp(platform) }
     }
 
