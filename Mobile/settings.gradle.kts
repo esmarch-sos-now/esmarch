@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "Esmarch"
-include(":core", ":platform", ":mobile", ":wear")
+include(":core", ":platform", ":shared", ":mobile", ":wear")
