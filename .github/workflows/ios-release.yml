@@ -183,7 +183,7 @@ jobs:
           } > project.ci.yml
           xcodegen generate --spec project.ci.yml
 
-      # The build phase runs :shared:embedAndSignAppleFrameworkForXcode, which reads ESMARCH_BACKEND_URL.
+      # Xcode exposes ESMARCH_BACKEND_URL as a build setting, which fills EsmarchBackendUrl in Info.plist.
       - name: Archive
         env:
           ESMARCH_BACKEND_URL: ${{ vars.ESMARCH_BACKEND_URL }}
