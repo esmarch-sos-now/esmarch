@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Resources looked up by name from outside the app's code; the release resource shrinker must keep them.
+     android_wear_capabilities is read by Google Play services to advertise this device to the paired phone or watch. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@array/android_wear_capabilities" />
