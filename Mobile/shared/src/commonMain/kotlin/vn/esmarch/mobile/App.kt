@@ -8,6 +8,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -127,7 +128,8 @@ import vn.esmarch.shared.currentTimeMillis
     PlatformBackHandler(page != Routes.ONBOARDING && (stack.size > 1 || page != Routes.SOS)) { back() }
     // The 3D guide draws its own bar (back, title, 115) and takes the whole screen, as on the web
     val chrome = page != Routes.ONBOARDING && page != Routes.GUIDE_3D
-    val imeVisible = WindowInsets.isImeVisible
+    // isImeVisible is Android-only; the IME inset height works on every platform
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     fun listen() {
         listening = true
         if (!speech()) { listening = false; notice("Thiết bị chưa có nhận dạng giọng nói. Hãy nhập mô tả bên dưới.") }
