@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import ARRAY, Column, String
+from sqlalchemy import ARRAY, Column, String, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 from app.common.columns import tstz
@@ -73,6 +73,8 @@ class SupportRequest(SQLModel, table=True):
     area: str | None = Field(default=None, max_length=100)
     # Content type of the scene video stored at "<id>/video"; None = no (confirmed) video.
     video_type: str | None = Field(default=None, max_length=20)
+    # HMAC of the requester's IP (IP_HASH_SECRET): caps the open requests one caller can hold. Never the IP itself.
+    client_hash: str | None = Field(default=None, max_length=64, index=True)
 
 
 class SupportInvite(SQLModel, table=True):
@@ -87,6 +89,8 @@ class SupportPhoto(SQLModel, table=True):
     """Metadata only: the image itself sits in private object storage under `path`."""
 
     __tablename__ = "support_photos"  # pyrefly: ignore[bad-override]
+    # One photo per slot: two uploads racing for the same position cannot both land.
+    __table_args__ = (UniqueConstraint("request_id", "position", name="uq_support_photos_request_position"),)
 
     id: str = Field(primary_key=True)
     request_id: str = Field(foreign_key="support_requests.id", ondelete="CASCADE", index=True)
