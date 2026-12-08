@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import Session, col, select
 
@@ -262,6 +262,15 @@ class CourseService:
         """Courses whose every lesson the user has passed, oldest completion first. No responder check."""
         return self._finished_courses(self._progress(session, user_id))
 
+    def completed_courses_for(self, session: Session, user_ids: list[str]) -> dict[str, list[CompletedCourseView]]:
+        """`completed_courses` of many users in one query (users with none are missing)."""
+        if not user_ids:
+            return {}
+        done: dict[str, dict[str, dict[str, CourseProgress]]] = {}
+        for row in session.exec(select(CourseProgress).where(col(CourseProgress.user_id).in_(user_ids))).all():
+            done.setdefault(row.user_id, {}).setdefault(row.course_id, {})[row.lesson_id] = row
+        return {user_id: self._finished_courses(progress) for user_id, progress in done.items()}
+
     def _finished_courses(self, done: dict[str, dict[str, CourseProgress]]) -> list[CompletedCourseView]:
         finished = [
             (at, course) for course in COURSES if (at := _finished_at(course, done.get(course.id, {}))) is not None
@@ -315,10 +324,15 @@ class CourseService:
         key = f"{user.id}:{lesson.id}"
         now = clock.now()
         row = session.get(LessonWatch, key)
+        elapsed = 0.0
         if row is None:
-            row = LessonWatch(id=key, user_id=user.id, lesson_id=lesson.id, seconds=0, reported_at=now)
-            session.add(row)
-            elapsed = 0.0
+            # Two first reports at once (two tabs) must not both fail on the primary key: one inserts, both continue.
+            session.exec(
+                insert(LessonWatch)  # type: ignore[call-overload]
+                .values(id=key, user_id=user.id, lesson_id=lesson.id, seconds=0, reported_at=now, failed_quizzes=0)
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+            row = session.get_one(LessonWatch, key)
         else:
             elapsed = max(0.0, (now - row.reported_at).total_seconds())
         allowed = row.seconds + min(elapsed, WATCH_MAX_GAP_SECONDS)
@@ -407,21 +421,22 @@ class CourseService:
             session.commit()
 
         if passed:
-            key = f"{user.id}:{lesson.id}"
-            if progress is None:
-                session.add(
-                    CourseProgress(
-                        id=key,
-                        user_id=user.id,
-                        course_id=course.id,
-                        lesson_id=lesson.id,
-                        quiz_score=correct_count,
-                        completed_at=clock.now(),
-                    )
+            # One statement, so two passes at once (two tabs) cannot both insert. Keep the first completion date:
+            # redoing a lesson must not move the course's completion date; only the best score is kept.
+            upsert = insert(CourseProgress).values(  # type: ignore[call-overload]
+                id=f"{user.id}:{lesson.id}",
+                user_id=user.id,
+                course_id=course.id,
+                lesson_id=lesson.id,
+                quiz_score=correct_count,
+                completed_at=clock.now(),
+            )
+            score = col(CourseProgress.quiz_score)
+            session.exec(
+                upsert.on_conflict_do_update(
+                    index_elements=["id"], set_={"quiz_score": func.greatest(score, upsert.excluded.quiz_score)}
                 )
-            else:
-                # Keep the first completion date: redoing a lesson must not move the course's completion date.
-                progress.quiz_score = max(progress.quiz_score, correct_count)
+            )
             session.commit()
 
         return QuizResult(
