@@ -3,53 +3,67 @@ export type GuideId = 'face' | 'arms' | 'speech'
 const line = {
   fill: 'none',
   stroke: 'currentColor',
-  strokeWidth: 2.75,
+  strokeWidth: 3,
   strokeLinecap: 'round' as const,
   strokeLinejoin: 'round' as const
 }
 
-function Portrait({ speaking }: { speaking?: boolean }) {
+// Head-and-shoulders bust shared by the "smile" and "speak" guides (viewBox 320 x 420).
+function Bust({ speaking }: { speaking?: boolean }) {
   return (
     <g {...line}>
-      <path d="M108 168c2-70 28-108 62-108s60 38 62 108" />
-      <path d="M108 168c4 58 30 96 62 96s58-38 62-96" />
-      <path d="M124 156c8-12 20-12 28 0" />
-      <path d="M188 156c8-12 20-12 28 0" />
-      <path d="M170 174v16" />
-      {speaking
-        ? <ellipse cx="170" cy="208" rx="12" ry="8" />
-        : <path d="M140 206c12 18 24 24 30 24s18-6 30-24" />}
-      <path d="M154 262C148 304 108 328 62 356" />
-      <path d="M186 262C192 304 232 328 278 356" />
+      {/* Head: rounded crown, gently tapered jaw */}
+      <path d="M160 64c46 0 78 36 78 92 0 66-36 116-78 116s-78-50-78-116c0-56 32-92 78-92z" />
+      {/* Ears */}
+      <path d="M83 150c-12-4-19 6-17 20 2 15 10 25 20 24" />
+      <path d="M237 150c12-4 19 6 17 20-2 15-10 25-20 24" />
+      {/* Brows */}
+      <path d="M114 136c10-7 22-8 32-4" />
+      <path d="M206 136c-10-7-22-8-32-4" />
+      {speaking ? (
+        <>
+          <ellipse cx="130" cy="162" rx="7" ry="5" />
+          <ellipse cx="190" cy="162" rx="7" ry="5" />
+          {/* Open mouth */}
+          <ellipse cx="160" cy="226" rx="17" ry="13" />
+        </>
+      ) : (
+        <>
+          {/* Smiling eyes */}
+          <path d="M118 162c7-8 17-8 24 0" />
+          <path d="M178 162c7-8 17-8 24 0" />
+          {/* Even smile: both corners at the same height */}
+          <path d="M124 214c11 4 24 6 36 6s25-2 36-6" />
+          <path d="M128 216c8 18 20 26 32 26s24-8 32-26" />
+        </>
+      )}
+      {/* Nose */}
+      <path d="M160 168v26c-4 4-9 5-13 3" />
+      {/* Neck and shoulders */}
+      <path d="M136 266c0 12-2 20-8 26-18 16-58 20-78 34-16 12-22 34-24 62" />
+      <path d="M184 266c0 12 2 20 8 26 18 16 58 20 78 34 16 12 22 34 24 62" />
     </g>
   )
 }
 
+// Upper body with both arms out at shoulder height, hands slightly above the shoulder line.
 function ArmsPose() {
   return (
     <g {...line}>
-      <circle cx="160" cy="62" r="26" />
-      <path d="M148 86c-2 16-6 24-14 28" />
-      <path d="M172 86c2 16 6 24 14 28" />
-      <path d="M134 116c-28-6-62 2-86 22" />
-      <path d="M48 138c6 10 16 12 24 4" />
-      <path d="M186 116c28-6 62 2 86 22" />
-      <path d="M272 138c-6 10-16 12-24 4" />
-      <path d="M134 118c-4 36-8 78-2 112 4 22 16 32 28 32s24-10 28-32c6-34 2-76-2-112" />
-      <path d="M148 258c-6 36-16 78-24 112" />
-      <path d="M172 258c6 36 16 78 24 112" />
-      <path d="M116 366c8 8 16 8 22-2" />
-      <path d="M204 366c-8 8-16 8-22-2" />
+      <circle cx="160" cy="94" r="30" />
+      {/* Neck, sloping shoulder, raised arm and hand, armpit, torso: one contour per side */}
+      <path d="M149 122c0 9-2 15-8 18-12 6-30 9-48 11-10 1-18 1-26-1l-38-6c-12-2-21 4-21 13s8 14 20 14l40 3c12 1 20 4 26 9 6 6 8 14 8 24-1 50 1 104 6 158" />
+      <path d="M171 122c0 9 2 15 8 18 12 6 30 9 48 11 10 1 18 1 26-1l38-6c12-2 21 4 21 13s-8 14-20 14l-40 3c-12 1-20 4-26 9-6 6-8 14-8 24 1 50-1 104-6 158" />
     </g>
   )
 }
 
 function SpeechWaves() {
   return (
-    <g {...line}>
-      <path d="M250 138c14 12 14 46 0 58" />
-      <path d="M266 120c20 18 20 76 0 94" />
-      <path d="M282 102c26 24 26 104 0 128" />
+    <g {...line} className="practice-waves">
+      <path d="M256 208c8 10 8 26 0 36" />
+      <path d="M274 194c14 18 14 46 0 64" />
+      <path d="M292 180c20 26 20 66 0 92" />
     </g>
   )
 }
@@ -57,16 +71,7 @@ function SpeechWaves() {
 export function PoseOutline({ id }: { id: GuideId }) {
   return (
     <svg className="practice-silhouette" viewBox="0 0 320 420" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-      {id === 'arms' ? <ArmsPose /> : <Portrait speaking={id === 'speech'} />}
-      {id === 'speech' ? <SpeechWaves /> : null}
-    </svg>
-  )
-}
-
-export function PoseThumb({ id }: { id: GuideId }) {
-  return (
-    <svg className="practice-thumb-art" viewBox="0 0 320 420" aria-hidden="true">
-      {id === 'arms' ? <ArmsPose /> : <Portrait speaking={id === 'speech'} />}
+      {id === 'arms' ? <ArmsPose /> : <Bust speaking={id === 'speech'} />}
       {id === 'speech' ? <SpeechWaves /> : null}
     </svg>
   )
