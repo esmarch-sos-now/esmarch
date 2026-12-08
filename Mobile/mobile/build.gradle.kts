@@ -15,13 +15,11 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    // Screens, navigation and logic live in :shared (Compose Multiplatform); this module is the Android shell
+    implementation(project(":shared"))
     implementation(project(":platform"))
-    implementation(platform("androidx.compose:compose-bom:2025.08.00"))
     implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-core")
-    implementation("androidx.compose.ui:ui-tooling-preview")
+    debugImplementation(platform("androidx.compose:compose-bom:2025.08.00"))
     debugImplementation("androidx.compose.ui:ui-tooling")
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.08.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
