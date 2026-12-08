@@ -851,7 +851,7 @@ export function QuizPanel({
 
           {result && (
             <p className={cn("rounded-xl px-4 py-3 text-[15px] font-semibold leading-[1.5]", result.passed ? "bg-[#eef8f1] text-[#145c2a]" : "bg-[#fdf0ed] text-[#8a2412]")} role="status">
-              {result.passed ? c.passed : c.failed(result.correctCount, result.total)}
+              {result.passed ? c.passed(result.correctCount, result.total) : c.failed(result.correctCount, result.total)}
               {!result.passed && result.attemptsLeft !== null && (
                 <span className="mt-1 block text-sm font-normal">
                   {result.attemptsLeft > 0 ? c.attemptsLeft(result.attemptsLeft) : c.mustRewatch}
