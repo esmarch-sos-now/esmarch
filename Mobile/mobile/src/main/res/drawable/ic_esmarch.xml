@@ -1,7 +1,0 @@
-<!-- Launcher icon: the SOS NOW logo mark (head, two crossed limbs) in white on the brand red. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#DA361A" android:pathData="M0,0h48v48h-48z" />
-    <path android:strokeColor="#B3FFFFFF" android:strokeWidth="5.6" android:strokeLineCap="round" android:pathData="M18.4,20.6L29.6,34.6" />
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5.6" android:strokeLineCap="round" android:pathData="M17.8,34L30.4,20.4" />
-    <path android:fillColor="#FFFFFF" android:pathData="M22.1,14.4a3.3,3.3 0,1 0,6.6 0a3.3,3.3 0,1 0,-6.6 0z" />
-</vector>

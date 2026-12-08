@@ -1,8 +1,24 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-feature android:name="android.hardware.type.watch" />
-    <application android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/esmarch_data_extraction_rules" android:label="Esmarch" android:icon="@drawable/ic_esmarch" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" android:supportsRtl="true">
+    <!-- Merged from :platform but unused on the watch: only the phone posts the "SOS from watch" notification.
+         INTERNET (also from :platform) stays for Crashlytics reports; VIBRATE is used by the CPR metronome. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/esmarch_data_extraction_rules"
+        android:label="Esmarch"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="false">
+        <!-- Standalone: first-aid guidance, the CPR metronome and the SOS screen work on the watch alone, offline and
+             without the phone app; syncing with the phone and SOS hand-off are extras when a paired phone has it. -->
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
-        <activity android:name=".MainActivity" android:exported="true" android:taskAffinity="" >
+        <!-- Crashlytics collects only in release builds (placeholder set in the root build file) -->
+        <meta-data android:name="firebase_crashlytics_collection_enabled" android:value="${crashlyticsCollectionEnabled}" />
+        <activity android:name=".MainActivity" android:exported="true" android:taskAffinity="">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity>
     </application>
