@@ -180,7 +180,8 @@ import vn.esmarch.shared.currentTimeMillis
                         Routes.GUIDE -> SituationScreen({ id -> guideId = id; navigate(Routes.GUIDE_3D) }, ::startScenario,
                             { navigate(Routes.ASSISTANT) }, ::call)
                         Routes.GUIDE_STEPS -> GuideStepsScreen(current, session?.step ?: 0, voiceReady,
-                            { text, asked -> if (!speaker.speak(text) && asked) notice("Thiết bị chưa có giọng đọc tiếng Việt. Bạn có thể cài trong mục Chuyển văn bản thành giọng nói của Android.") },
+                            { text, asked -> if (!speaker.speak(text) && asked) notice(if (platform.isIos) "Thiết bị chưa có giọng đọc tiếng Việt. Bạn có thể tải trong Cài đặt › Trợ năng › Nội dung được đọc › Giọng nói."
+                                else "Thiết bị chưa có giọng đọc tiếng Việt. Bạn có thể cài trong mục Chuyển văn bản thành giọng nói của Android.") },
                             { step -> updateStep(step) }, { navigate(Routes.CPR) }, ::call, ::endGuide)
                         Routes.GUIDE_3D -> Guide3DScreen(guideId, ::back, ::call)
                         Routes.CPR -> CprRhythmScreen(calm, ::call)

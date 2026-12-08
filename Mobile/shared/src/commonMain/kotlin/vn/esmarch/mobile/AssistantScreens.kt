@@ -272,7 +272,9 @@ private val chatSaver = listSaver<SnapshotStateList<ChatLine>, String>(
                             Text(if (ended) "Gọi lại" else "Đồng ý và gọi trợ lý", color = Color.White, fontFamily = Inter,
                                 fontWeight = FontWeight.SemiBold, fontSize = scaledSp(16f))
                         }
-                        Text("Lời nói được nhận dạng bằng dịch vụ giọng nói của Android. Trợ lý trên ứng dụng không dùng AI: " +
+                        val recogniser = if (vn.esmarch.shared.LocalAppPlatform.current.isIos) "dịch vụ nhận dạng giọng nói của Apple"
+                            else "dịch vụ giọng nói của Android"
+                        Text("Lời nói được nhận dạng bằng $recogniser. Trợ lý trên ứng dụng không dùng AI: " +
                             "nó tìm hướng dẫn phù hợp theo từ khóa ngay trên điện thoại và không lưu âm thanh. " +
                             "Trợ lý không thay thế cấp cứu: trong nguy hiểm tính mạng hãy gọi 115.",
                             Modifier.widthIn(max = 460.dp), color = StageFaint, fontFamily = Inter, fontSize = scaledSp(12f),

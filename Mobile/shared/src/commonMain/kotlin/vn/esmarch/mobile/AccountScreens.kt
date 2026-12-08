@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import vn.esmarch.shared.Endpoint
 import vn.esmarch.shared.LightSystemBarIcons
+import vn.esmarch.shared.LocalAppPlatform
 import vn.esmarch.shared.resources.Res
 import vn.esmarch.shared.resources.hero_illustration
 import vn.esmarch.shared.resources.landing_hands
@@ -84,8 +85,11 @@ private object SettingsCopy {
     const val CALM_HINT = "Giảm chuyển động ở màn hình nhịp CPR và tín hiệu SOS"
     const val PERMISSIONS = "Quyền theo nhu cầu"
     const val PERMISSIONS_HINT = "Vị trí được hỏi khi bạn cần gửi tín hiệu hoặc tìm cơ sở y tế. Nhận dạng lời nói do dịch vụ Android cung cấp."
+    const val PERMISSIONS_HINT_IOS = "Vị trí được hỏi khi bạn cần gửi tín hiệu hoặc tìm cơ sở y tế. Nhận dạng lời nói do Apple cung cấp."
     const val NOTIFICATIONS = "Cho phép thông báo từ đồng hồ"
     const val TTS = "Cài giọng đọc tiếng Việt"
+    /** iOS opens the app's page in Settings; the voices live under Accessibility. */
+    const val TTS_IOS = "Giọng đọc tiếng Việt: Cài đặt › Trợ năng › Nội dung được đọc › Giọng nói"
     const val DEVICES = "Đồng hồ của bạn"
     const val SERVER = "Máy chủ SOS NOW"
     const val SERVER_LABEL = "Địa chỉ máy chủ (HTTPS)"
@@ -228,12 +232,16 @@ private object SettingsCopy {
         }
         SurfaceCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), spacing = 0.dp) {
             Text(SettingsCopy.PERMISSIONS, Modifier.padding(top = 12.dp), color = Ink, fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = scaledSp(15f))
-            Text(SettingsCopy.PERMISSIONS_HINT, Modifier.padding(top = 4.dp, bottom = 6.dp), color = Gray, fontFamily = Inter,
+            val ios = LocalAppPlatform.current.isIos
+            Text(if (ios) SettingsCopy.PERMISSIONS_HINT_IOS else SettingsCopy.PERMISSIONS_HINT, Modifier.padding(top = 4.dp, bottom = 6.dp), color = Gray, fontFamily = Inter,
                 fontSize = scaledSp(13f), lineHeight = scaledSp(18f))
+            // Watch SOS notifications only exist where a watch app does (not on iOS)
+            if (!ios) {
+                HorizontalDivider(thickness = 1.dp, color = Line)
+                LinkRow(Lucide.Bell, SettingsCopy.NOTIFICATIONS, onNotifications)
+            }
             HorizontalDivider(thickness = 1.dp, color = Line)
-            LinkRow(Lucide.Bell, SettingsCopy.NOTIFICATIONS, onNotifications)
-            HorizontalDivider(thickness = 1.dp, color = Line)
-            LinkRow(Lucide.Volume2, SettingsCopy.TTS, onTtsSettings)
+            LinkRow(Lucide.Volume2, if (ios) SettingsCopy.TTS_IOS else SettingsCopy.TTS, onTtsSettings)
             // Only where a watch app exists (not on iOS)
             if (onDevices != null) {
                 HorizontalDivider(thickness = 1.dp, color = Line)
