@@ -1,8 +1,6 @@
 'use client'
 
-import Link from 'next/link'
 import { FrameContainer, reveal } from '@/components/site/primitives'
-import { appStart } from '@/content/app'
 import useInView from '@/hooks/useInView'
 import { callToAction, hero } from '@/content/landing'
 import { cn } from '@/lib/utils'
@@ -16,7 +14,7 @@ const badges: Record<string, string> = { 'google-play': googlePlay, 'app-store':
 
 // Lời mời tải app bên trái, điện thoại minh họa màn SOS bên phải, cắt ngang bởi đường kẻ cuối mục
 export default function CallToAction({ id }: { id: string }) {
-  const { title, stores } = callToAction
+  const { title, comingSoon, stores } = callToAction
   const [ref, inView] = useInView<HTMLDivElement>()
   return (
     <section id={id} className={cn(inter.className, 'mt-10 overflow-hidden border-b border-white/15')} aria-labelledby={`${id}-title`}>
@@ -28,14 +26,17 @@ export default function CallToAction({ id }: { id: string }) {
           <h2 id={`${id}-title`} className="max-w-140 text-[min(3.011vw,43.4px)] leading-[1.1] font-bold tracking-[-.025em] text-white max-[899px]:mx-auto max-[899px]:text-[clamp(26px,7vw,40px)]">
             {title}
           </h2>
-          {/* App chưa phát hành nên cả hai nút tạm dẫn về trang Nút SOS của bản web */}
-          <div className="mt-6.5 flex flex-wrap gap-3.5 max-[899px]:justify-center max-xs:gap-2.5">
+          {/* The mobile apps are not published yet: the store badges are not links, each carries a "coming soon" tag */}
+          <ul className="mt-6.5 flex flex-wrap gap-3.5 max-[899px]:justify-center max-xs:gap-2.5">
             {stores.map((store) => (
-              <Link key={store.id} href={appStart} aria-label={store.label} className="block rounded-lg transition-[translate,box-shadow] duration-150 hover:-translate-y-0.5 hover:shadow-[0_10px_20px_rgba(0,0,0,.15)]">
-                <img src={badges[store.id]} alt="" width="192" height="64" className="block h-auto w-37.5 rounded-lg max-xs:w-33" />
-              </Link>
+              <li key={store.id} className="relative block rounded-lg">
+                <img src={badges[store.id]} alt={store.label} width="192" height="64" className="block h-auto w-37.5 rounded-lg opacity-80 max-xs:w-33" />
+                <span aria-hidden="true" className="absolute -top-2 -right-2 rounded-full bg-brand px-2 py-0.5 text-[11px] leading-[1.4] font-bold text-white shadow-[0_4px_10px_rgba(0,0,0,.25)]">
+                  {comingSoon}
+                </span>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
 
         {/* Cùng ảnh điện thoại + màn hình SOS như ở hero, dựng thẳng; phần dưới bị cắt bởi đường kẻ cuối mục */}

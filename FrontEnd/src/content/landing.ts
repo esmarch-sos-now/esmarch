@@ -1,6 +1,6 @@
 // Nội dung landing page (mẫu nền tối: Hero ảnh bàn tay, Vấn đề, Quy trình, Tính năng, Chuyên gia, rồi các mục cũ).
 export const navLinks = [
-  { id: 'cach-hoat-dong', label: 'HDSD' },
+  { id: 'cach-hoat-dong', label: 'Hướng dẫn' },
   { id: 'tinh-nang', label: 'Tính năng' },
   { id: 'bang-gia', label: 'Bảng giá' },
   { id: 'doi-ngu', label: 'Về chúng tôi' }
@@ -31,7 +31,7 @@ export const problem = {
 
 // Quy trình cơ bản: 3 ô chia bởi đường kẻ. Số cơ sở y tế theo dữ liệu đã xác minh (bệnh viện / trạm y tế)
 export const howItWorks = {
-  label: 'HDSD',
+  label: 'Hướng dẫn',
   title: 'Quy trình cơ bản',
   sos: {
     title: 'Ấn nút SOS',
@@ -69,7 +69,7 @@ export const features = {
   items: [
     {
       icon: 'voice',
-      title: 'AI Voice',
+      title: 'Trợ lý giọng nói',
       points: ['Rảnh tay sơ cứu, AI đọc từng bước cho bạn', 'Nhận diện tình huống qua giọng nói tiếng Việt', 'Hướng dẫn từng bước bằng giọng nói, video mô phỏng 3D']
     },
     {
@@ -175,15 +175,15 @@ export const team = {
   ]
 }
 
-// Câu hỏi thường gặp: câu trả lời bám theo phạm vi đã chốt (không cần đăng nhập, chỉ TP.HCM, vị trí không lưu lại)
+// FAQ answers must match what the app really does (location and phone are shared with helpers during an active request).
 export const faq = {
-  label: 'FAQ',
+  label: 'Hỏi đáp',
   title: ['Câu hỏi', 'thường gặp'],
   subtitle: 'Những điều bạn nên biết trước khi dùng SOS NOW.',
   items: [
     { q: 'SOS NOW có thay thế việc gọi 115 không?', a: 'Không. SOS NOW giúp bạn gọi 115 nhanh hơn và hướng dẫn sơ cứu trong lúc chờ xe cấp cứu. Khi có nguy hiểm tính mạng, hãy luôn gọi 115 trước.' },
     { q: 'Nếu không gọi được 115 thì sao?', a: 'Ứng dụng hiển thị sẵn số điện thoại cấp cứu của bệnh viện, cơ sở y tế gần bạn nhất để bạn gọi trực tiếp.' },
-    { q: 'SOS NOW dùng vị trí của tôi để làm gì?', a: 'Vị trí chỉ dùng để tìm bệnh viện, cơ sở y tế gần nhất và chỉ đường cho bạn. Vị trí không được chia sẻ cho ai và không được lưu lại.' }
+    { q: 'SOS NOW dùng vị trí của tôi để làm gì?', a: 'Vị trí được dùng để tìm bệnh viện, cơ sở y tế gần nhất và chỉ đường cho bạn. Khi bạn gửi yêu cầu tìm người hỗ trợ và đồng ý chia sẻ, vị trí và số điện thoại của bạn được gửi tới người nhận trợ giúp trong lúc yêu cầu còn hiệu lực, và được xoá khi yêu cầu kết thúc. Nếu bạn bật chế độ sẵn sàng hỗ trợ, vị trí của bạn chỉ được lưu khi đang sẵn sàng hoặc đang hỗ trợ, và bị xoá khi bạn tắt.' }
   ]
 }
 
@@ -201,20 +201,44 @@ export const sections = [
 export const callToAction = {
   //   giữ "SOS NOW" luôn trên cùng một dòng
   title: 'Sẵn sàng sơ cứu khẩn cấp với SOS NOW',
+  // The mobile apps are not published yet: the badges are shown as "coming soon", not as links.
+  comingSoon: 'Sắp ra mắt',
   stores: [
-    { id: 'google-play', label: 'Tải SOS NOW trên Google Play' },
-    { id: 'app-store', label: 'Tải SOS NOW trên App Store' }
+    { id: 'google-play', label: 'SOS NOW trên Google Play: sắp ra mắt' },
+    { id: 'app-store', label: 'SOS NOW trên App Store: sắp ra mắt' }
   ]
 }
 
-// Link footer trỏ tới mục tương ứng trên landing hoặc trang app; mục chưa có trang riêng tạm về trang Nút SOS
+// Footer links: '/#...' scrolls to a landing section, '/app/...' opens an app page. Only links with a real target.
 export const footer = {
   developer: 'ESMARCH',
   contactLabel: 'Liên hệ:',
   contact: 'Đang cập nhật',
   columns: [
-    { title: 'Company', links: [{ label: 'About Us', to: '/#doi-ngu' }, { label: 'Services', to: '/#tinh-nang' }, { label: 'Community', to: '/app/sos' }] },
-    { title: 'Links', links: [{ label: 'Courses', to: '/#tinh-nang' }, { label: 'Become Teacher', to: '/app/sos' }, { label: 'Service', to: '/#bang-gia' }, { label: 'All in One', to: '/app/sos' }] },
-    { title: 'Support', links: [{ label: 'Help Center', to: '/#faq' }] }
+    {
+      title: 'Về SOS NOW',
+      links: [
+        { label: 'Về chúng tôi', to: '/#doi-ngu' },
+        { label: 'Tính năng', to: '/#tinh-nang' },
+        { label: 'Bảng giá', to: '/#bang-gia' }
+      ]
+    },
+    {
+      title: 'Ứng dụng',
+      links: [
+        { label: 'Nút SOS', to: '/app/sos' },
+        { label: 'Hướng dẫn', to: '/app/huong-dan' },
+        { label: 'Cơ sở y tế', to: '/app/co-so-y-te' },
+        { label: 'Khóa học', to: '/app/khoa-hoc' }
+      ]
+    },
+    {
+      title: 'Hỗ trợ',
+      links: [
+        { label: 'Hỏi đáp', to: '/#faq' },
+        { label: 'Tìm người hỗ trợ', to: '/app/nguoi-ho-tro' },
+        { label: 'Trở thành người hỗ trợ', to: '/app/san-sang-ho-tro' }
+      ]
+    }
   ]
 }
