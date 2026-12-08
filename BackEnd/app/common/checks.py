@@ -3,7 +3,7 @@
 import math
 import re
 import unicodedata
-from datetime import datetime
+from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 from app.core.errors import error, require
@@ -44,7 +44,14 @@ def nearby(lat: float, lng: float, radius: int, limit: int) -> None:
 
 
 def reviewed(date: datetime | None, now: datetime) -> bool:
-    return date is not None and date <= now
+    """Set and not in the future. A naive time (no offset) is read as UTC rather than failing the comparison."""
+    if date is None:
+        return False
+    if date.tzinfo is None:
+        date = date.replace(tzinfo=UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    return date <= now
 
 
 def https(value: str | None) -> None:

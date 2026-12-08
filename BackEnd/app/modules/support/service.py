@@ -27,14 +27,20 @@ record shown
 on the responder's own profile.
 """
 
+import hashlib
+import hmac
 import logging
 import re
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
+import httpx
 from sqlalchemy import delete, func, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import Session, col, select
 
 from app.common import tokens
@@ -46,6 +52,7 @@ from app.core.errors import error
 from app.core.supabase import SupabaseStorage, get_storage
 from app.modules.auth.models import Account
 from app.modules.auth.security import AuthUser
+from app.modules.courses.schemas import CompletedCourseView
 from app.modules.courses.service import course_service
 from app.modules.districts import service as districts
 from app.modules.guides.schemas import Audience
@@ -108,12 +115,35 @@ def _rounded(d: float) -> int:
     return round(d / 100) * 100
 
 
+def _course_dicts(courses: list[CompletedCourseView]) -> list[dict[str, Any]]:
+    return [{"id": c.id, "title": c.title, "badge": c.badge, "completedAt": c.completed_at} for c in courses]
+
+
 def _completed_courses(session: Session, user_id: str) -> list[dict[str, Any]]:
     """Finished courses for profile views ("Đã hoàn thành khóa ..."); camelCase like every dict in this module."""
-    return [
-        {"id": c.id, "title": c.title, "badge": c.badge, "completedAt": c.completed_at}
-        for c in course_service.completed_courses(session, user_id)
-    ]
+    return _course_dicts(course_service.completed_courses(session, user_id))
+
+
+def _client_hash(ip: str) -> str:
+    """Keyed hash of the requester's IP: enough to count its open requests, useless to recover the address."""
+    return hmac.new(get_settings().ip_hash_key.encode(), ip.encode(), hashlib.sha256).hexdigest()
+
+
+@contextmanager
+def _storage(missing: str) -> Iterator[None]:
+    """Object storage failures as HTTP errors: a missing object is 404 (`missing`), anything else upstream is 502."""
+    try:
+        yield
+    except KeyError:  # MemoryStorage (dev, tests)
+        raise error(404, missing) from None
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code in (400, 404):  # Supabase answers 400 "not_found" for a missing object
+            raise error(404, missing) from e
+        log.warning("object storage answered %d", e.response.status_code)
+        raise error(502, "Media storage is unavailable. Please try again.") from e
+    except httpx.HTTPError as e:
+        log.warning("object storage unreachable", exc_info=True)
+        raise error(502, "Media storage is unavailable. Please try again.") from e
 
 
 def _phone(value: str | None) -> str:
@@ -242,8 +272,18 @@ class SupportService:
         return set(rows)
 
     def _photo_count(self, session: Session, request_id: str) -> int:
-        query = select(func.count()).select_from(SupportPhoto).where(SupportPhoto.request_id == request_id)
-        return session.exec(query).one()
+        return self._photo_counts(session, [request_id]).get(request_id, 0)
+
+    def _photo_counts(self, session: Session, request_ids: list[str]) -> dict[str, int]:
+        """Photos per request, for many requests in one query (requests without photos are missing)."""
+        if not request_ids:
+            return {}
+        rows = session.exec(
+            select(SupportPhoto.request_id, func.count())
+            .where(col(SupportPhoto.request_id).in_(request_ids))
+            .group_by(col(SupportPhoto.request_id))
+        ).all()
+        return dict(rows)
 
     def _ready(self, profile: Responder, now: datetime, skill: Skill, audience: Audience) -> bool:
         """Verified and qualified for a request of this skill and audience."""
@@ -275,7 +315,9 @@ class SupportService:
             ticket.audience == Audience.ADULT or Skill.PEDIATRIC.value in profile.skills
         )
 
-    def _responder_view(self, session: Session, t: SupportRequest, live: Presence | None, accepted: bool) -> dict:
+    def _responder_view(
+        self, session: Session, t: SupportRequest, live: Presence | None, accepted: bool, photos: int | None = None
+    ) -> dict:
         view: dict[str, Any] = {
             "id": t.id,
             "status": t.state,
@@ -284,7 +326,7 @@ class SupportService:
             "expiresAt": t.expires_at,
             "situation": t.situation,
             "description": t.description,
-            "photoCount": self._photo_count(session, t.id),
+            "photoCount": self._photo_count(session, t.id) if photos is None else photos,
             "hasVideo": t.video_type is not None,
         }
         if accepted:
@@ -341,19 +383,42 @@ class SupportService:
             log.warning("could not delete %d request photo(s) from storage", len(paths), exc_info=True)
 
     def purge(self, session: Session) -> None:
-        """Remove expired presence and requests (their data is wiped first). Cheap, run at the start of each call."""
+        """Remove expired presence and requests with everything personal in them (`_clear`, in bulk). Cheap, run at
+        the start of each call: a fixed number of queries however many requests expired."""
         now = clock.now()
         session.exec(delete(Presence).where(col(Presence.expires_at) <= now))
-        for t in session.exec(select(SupportRequest).where(SupportRequest.expires_at <= now)).all():
+        expired = session.exec(select(SupportRequest).where(SupportRequest.expires_at <= now)).all()
+        if not expired:
+            session.commit()
+            return
+        ids = [t.id for t in expired]
+        invited: dict[str, set[str]] = {}
+        for request_id, responder_id in session.exec(
+            select(SupportInvite.request_id, SupportInvite.responder_id).where(col(SupportInvite.request_id).in_(ids))
+        ).all():
+            invited.setdefault(request_id, set()).add(responder_id)
+        for t in expired:
             if t.state in (State.OPEN, State.ACCEPTED):
                 gone = {"type": "request.expired", "requestId": t.id}
                 _signal(session, "request", t.id, gone)
-                invited = set(session.exec(select(SupportInvite.responder_id).where(SupportInvite.request_id == t.id)))
-                for rid in invited | ({t.accepted_by} if t.accepted_by else set()):
+                for rid in invited.get(t.id, set()) | ({t.accepted_by} if t.accepted_by else set()):
                     _signal(session, "responder", rid, gone)
-            self._clear(session, t)
-            session.delete(t)
+        helpers = [t.accepted_by for t in expired if t.accepted_by]
+        if helpers:  # their position was only shared for these requests
+            session.exec(
+                update(Presence)  # type: ignore[call-overload]
+                .where(col(Presence.responder_id).in_(helpers))
+                .values(latitude=None, longitude=None)
+            )
+        paths = list(session.exec(select(SupportPhoto.path).where(col(SupportPhoto.request_id).in_(ids))).all())
+        paths += [_video_path(rid) for rid in ids]  # deleting a missing object is a no-op
+        # Photos and invitations go with their request (ON DELETE CASCADE).
+        session.exec(delete(SupportRequest).where(col(SupportRequest.id).in_(ids)))  # type: ignore[call-overload]
         session.commit()
+        try:
+            get_storage().delete(paths)
+        except Exception:
+            log.warning("could not delete %d expired request file(s) from storage", len(paths), exc_info=True)
 
     # ---- admin --------------------------------------------------------------------------------
     def enroll(self, session: Session, credential: str | None, e: Enrollment) -> dict:
@@ -453,8 +518,10 @@ class SupportService:
             return []
         accounts = {a.id: a for a in session.exec(select(Account).where(col(Account.id).in_(ids))).all()}
         online = set(session.exec(select(Presence.responder_id).where(col(Presence.responder_id).in_(ids))).all())
+        completed = course_service.completed_courses_for(session, ids)
         return [
-            self._admin_view(p, accounts.get(p.id), p.id in online, _completed_courses(session, p.id)) for p in profiles
+            self._admin_view(p, accounts.get(p.id), p.id in online, _course_dicts(completed.get(p.id, [])))
+            for p in profiles
         ]
 
     def admin_update(
@@ -671,7 +738,8 @@ class SupportService:
             ).all()
             rows.extend((t, False) for t in invited)
         rows.sort(key=lambda row: row[0].id)
-        return [self._responder_view(session, t, live, accepted) for t, accepted in rows]
+        photos = self._photo_counts(session, [t.id for t, _ in rows])
+        return [self._responder_view(session, t, live, accepted, photos.get(t.id, 0)) for t, accepted in rows]
 
     def accept_for(self, session: Session, profile: Responder, request_id: str) -> dict:
         self.purge(session)
@@ -773,7 +841,7 @@ class SupportService:
         self.complete_for(session, self._authenticate(session, authorization).id, request_id)
 
     # ---- requesters ---------------------------------------------------------------------------
-    def create(self, session: Session, r: CreateSupportRequest) -> dict:
+    def create(self, session: Session, r: CreateSupportRequest, client: str = "unknown") -> dict:
         consent = "Explicit consent to share location with the accepting responder is required."
         require(r.share_location_with_accepted_responder, consent)
         lat, lng = need(r.latitude, consent), need(r.longitude, consent)
@@ -795,6 +863,17 @@ class SupportService:
             candidates = [c.responder_id for c in self.nearby(session, lat, lng, radius, 5, skill, audience)]
         if not candidates:
             raise error(409, "No verified available responders right now.")
+        client_hash = _client_hash(client)
+        mine = session.exec(
+            select(func.count())
+            .select_from(SupportRequest)
+            .where(
+                SupportRequest.client_hash == client_hash,
+                col(SupportRequest.state).in_([State.OPEN, State.ACCEPTED]),
+            )
+        ).one()
+        if mine >= get_settings().support_open_requests_per_client:
+            raise error(429, "Too many open support requests from this connection. Cancel one or wait for it to end.")
         if _count(session, SupportRequest.id) >= MAX_REQUESTS:
             raise error(503, "Support request capacity reached.")
         rid, token = str(uuid.uuid4()), tokens.issue()
@@ -813,6 +892,7 @@ class SupportService:
             situation=situation,
             description=description,
             area=area,
+            client_hash=client_hash,
         )
         session.add(ticket)
         session.flush()
@@ -865,16 +945,35 @@ class SupportService:
             raise error(409, "Support request is no longer active.")
         require(content_type in PHOTO_TYPES, "Photos must be JPEG, PNG or WebP.")
         require(0 < len(data) <= s.support_photo_max_bytes, "Photo is empty or too large.")
-        count = self._photo_count(session, request_id)
-        if count >= s.support_max_photos:
+        if self._photo_count(session, request_id) >= s.support_max_photos:
             raise error(409, "Photo limit reached.")
+        session.commit()  # no transaction stays open during the upload
         photo_id = str(uuid.uuid4())
         path = f"{request_id}/{photo_id}"
-        get_storage().put(path, data, str(content_type))
-        session.add(
-            SupportPhoto(id=photo_id, request_id=request_id, position=count, content_type=str(content_type), path=path)
-        )
+        storage = get_storage()
+        with _storage("Support request not found or expired."):
+            storage.put(path, data, str(content_type))
+        # Uploads to one request take turns from here (row lock), so the count and the slot cannot go stale; the
+        # unique (request_id, position) constraint backs that up.
+        ticket = session.get(SupportRequest, request_id, with_for_update=True, populate_existing=True)
+        count = self._photo_count(session, request_id) if ticket is not None else 0
+        added = None
+        if ticket is not None and ticket.state in (State.OPEN, State.ACCEPTED) and count < s.support_max_photos:
+            added = session.exec(
+                insert(SupportPhoto)  # type: ignore[call-overload]
+                .values(id=photo_id, request_id=request_id, position=count, content_type=str(content_type), path=path)
+                .on_conflict_do_nothing(index_elements=["request_id", "position"])
+                .returning(col(SupportPhoto.id))
+            ).first()
         session.commit()
+        if added is None:
+            try:
+                storage.delete([path])
+            except Exception:
+                log.warning("could not delete a rejected request photo from storage", exc_info=True)
+            if ticket is None or ticket.state not in (State.OPEN, State.ACCEPTED):
+                raise error(409, "Support request is no longer active.")
+            raise error(409, "Photo limit reached.")
         self._media_changed(session, ticket)
         return {"photoCount": count + 1}
 
@@ -904,7 +1003,8 @@ class SupportService:
         ).first()
         if photo is None:
             raise error(404, "Photo not found.")
-        return photo.content_type, get_storage().get(photo.path)
+        with _storage("Photo not found."):
+            return photo.content_type, get_storage().get(photo.path)
 
     # ---- video --------------------------------------------------------------------------------
     # With Supabase Storage: `video_upload` hands the requester a signed upload token for "<id>/video", the browser
@@ -923,11 +1023,13 @@ class SupportService:
         if not isinstance(storage, SupabaseStorage):
             return {"mode": "backend", "maxBytes": get_settings().support_video_max_bytes}
         path = _video_path(ticket.id)
+        with _storage("Support request not found or expired."):
+            token = storage.signed_upload(path)
         return {
             "mode": "signed",
             "bucket": storage.bucket,
             "path": path,
-            "token": storage.signed_upload(path),
+            "token": token,
             "maxBytes": get_settings().support_video_max_bytes,
         }
 
@@ -937,12 +1039,14 @@ class SupportService:
         if not isinstance(storage, SupabaseStorage):
             raise error(409, "Upload the video to this server instead.")
         path = _video_path(ticket.id)
-        found = storage.info(path)
+        with _storage("Video not uploaded."):
+            found = storage.info(path)
         if found is None:
             raise error(404, "Video not uploaded.")
         size, kind = found[0], _media_type(found[1])
         if kind not in VIDEO_TYPES or not 0 < size <= get_settings().support_video_max_bytes:
-            storage.delete([path])
+            with _storage("Video not uploaded."):
+                storage.delete([path])
             raise error(400, "Video must be MP4, WebM or QuickTime and at most the size limit.")
         return self._video_added(session, ticket, kind)
 
@@ -953,7 +1057,8 @@ class SupportService:
         kind = _media_type(content_type)
         require(kind in VIDEO_TYPES, "Video must be MP4, WebM or QuickTime.")
         require(0 < len(data) <= get_settings().support_video_max_bytes, "Video is empty or too large.")
-        get_storage().put(_video_path(ticket.id), data, kind)
+        with _storage("Support request not found or expired."):
+            get_storage().put(_video_path(ticket.id), data, kind)
         return self._video_added(session, ticket, kind)
 
     def _video_added(self, session: Session, ticket: SupportRequest, kind: str) -> dict:
@@ -972,7 +1077,8 @@ class SupportService:
             raise error(404, "Video not found.")
         storage = get_storage()
         if isinstance(storage, SupabaseStorage):
-            return {"url": storage.signed_url(_video_path(ticket.id), VIDEO_URL_SECONDS)}
+            with _storage("Video not found."):
+                return {"url": storage.signed_url(_video_path(ticket.id), VIDEO_URL_SECONDS)}
         return {"url": None}
 
     def video_bytes(self, session: Session, responder_id: str, request_id: str) -> tuple[str, bytes]:
@@ -981,7 +1087,8 @@ class SupportService:
         self._may_view_media(session, ticket, responder_id)
         if ticket.video_type is None:
             raise error(404, "Video not found.")
-        return ticket.video_type, get_storage().get(_video_path(ticket.id))
+        with _storage("Video not found."):
+            return ticket.video_type, get_storage().get(_video_path(ticket.id))
 
 
 support = SupportService()
