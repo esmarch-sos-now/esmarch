@@ -65,7 +65,9 @@ export const authCopy = {
     logoutAll: 'Đăng xuất mọi thiết bị'
   },
   nav: {
-    account: 'Tài khoản'
+    account: 'Tài khoản',
+    enterApp: 'Vào ứng dụng',
+    logoutFailed: 'Chưa đăng xuất được. Hãy thử lại.'
   },
   errors: {
     invalidLogin: 'Số điện thoại hoặc mật khẩu không đúng.',

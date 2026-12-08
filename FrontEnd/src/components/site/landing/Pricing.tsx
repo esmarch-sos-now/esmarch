@@ -4,8 +4,10 @@ import type { CSSProperties } from 'react'
 import Link from 'next/link'
 import { Check } from 'lucide-react'
 import { FramePill } from '@/components/site/primitives'
+import { useSession } from '@/hooks/use-auth'
 import useInView from '@/hooks/useInView'
 import { pricing } from '@/content/landing'
+import { AFTER_LOGIN_PATH, REGISTER_PATH } from '@/lib/auth/paths'
 import { cn } from '@/lib/utils'
 import { inter } from './inter'
 
@@ -13,7 +15,7 @@ type Plan = (typeof pricing)['plans'][number]
 
 // Thẻ kính tối: xám trong mờ, viền mảnh, sáng ở mép trên, bóng mềm. Mỗi thẻ: tên gói + giá lớn, đường kẻ ngang,
 // danh sách có dấu tích, nút ở đáy; gói nổi bật có nút đen.
-function PlanCard({ plan, index, inView }: { plan: Plan; index: number; inView: boolean }) {
+function PlanCard({ plan, index, inView, ctaHref }: { plan: Plan; index: number; inView: boolean; ctaHref: string }) {
   return (
     <article
       aria-labelledby={`plan-${plan.id}`}
@@ -53,7 +55,7 @@ function PlanCard({ plan, index, inView }: { plan: Plan; index: number; inView: 
           ))}
         </ul>
         <Link
-          href="/dang-ky"
+          href={ctaHref}
           className={cn(
             'mt-auto inline-flex h-[calc(46*var(--u))] items-center justify-center rounded-full border text-[calc(17*var(--u))] font-medium no-underline transition-[background,color,border-color] duration-200 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white max-lp:h-11.5 max-lp:text-[15px]',
             plan.featured ? 'border-white bg-white text-[#111] hover:bg-[#ddd]' : 'border-white/25 bg-transparent text-white hover:border-white/60',
@@ -71,6 +73,9 @@ function PlanCard({ plan, index, inView }: { plan: Plan; index: number; inView: 
 export default function Pricing({ id }: { id: string }) {
   const { title, plans } = pricing
   const [ref, inView] = useInView<HTMLDivElement>()
+  // Signed in: straight to the app instead of the sign-up page
+  const { user } = useSession()
+  const ctaHref = user ? AFTER_LOGIN_PATH : REGISTER_PATH
   return (
     <section id={id} className={cn(inter.className, 'relative overflow-clip bg-[#111] text-white')} aria-labelledby={`${id}-title`}>
       <div className="relative mx-auto w-[calc(1440*var(--u))] px-[calc(81*var(--u))] pt-[calc(40*var(--u))] pb-[calc(130*var(--u))] max-lp:w-auto max-lp:px-5 max-lp:pt-10 max-lp:pb-18">
@@ -78,7 +83,7 @@ export default function Pricing({ id }: { id: string }) {
           <FramePill className="ml-[calc(1*var(--u))] w-[calc(130*var(--u))] px-0 max-lp:w-28 max-lp:px-0">{title}</FramePill>
         </h2>
         <div ref={ref} className="relative z-1 mt-[calc(48*var(--u))] grid grid-cols-2 gap-[calc(12*var(--u))] max-lp:mx-auto max-lp:mt-7 max-lp:max-w-115 max-lp:grid-cols-1 max-lp:gap-3.5">
-          {plans.map((plan, index) => <PlanCard key={plan.id} plan={plan} index={index} inView={inView} />)}
+          {plans.map((plan, index) => <PlanCard key={plan.id} plan={plan} index={index} inView={inView} ctaHref={ctaHref} />)}
         </div>
       </div>
     </section>
