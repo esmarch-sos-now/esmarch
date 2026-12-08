@@ -1,4 +1,6 @@
 // Nội dung landing page (mẫu nền tối: Hero ảnh bàn tay, Vấn đề, Quy trình, Tính năng, Chuyên gia, rồi các mục cũ).
+import { PRIVACY_PATH } from './privacy'
+
 export const navLinks = [
   { id: 'cach-hoat-dong', label: 'HDSD' },
   { id: 'tinh-nang', label: 'Tính năng' },
@@ -215,6 +217,6 @@ export const footer = {
   columns: [
     { title: 'Company', links: [{ label: 'About Us', to: '/#doi-ngu' }, { label: 'Services', to: '/#tinh-nang' }, { label: 'Community', to: '/app/sos' }] },
     { title: 'Links', links: [{ label: 'Courses', to: '/#tinh-nang' }, { label: 'Become Teacher', to: '/app/sos' }, { label: 'Service', to: '/#bang-gia' }, { label: 'All in One', to: '/app/sos' }] },
-    { title: 'Support', links: [{ label: 'Help Center', to: '/#faq' }] }
+    { title: 'Support', links: [{ label: 'Help Center', to: '/#faq' }, { label: 'Chính sách bảo mật', to: PRIVACY_PATH }] }
   ]
 }

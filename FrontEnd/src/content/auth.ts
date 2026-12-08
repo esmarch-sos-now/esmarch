@@ -67,6 +67,7 @@ export const authCopy = {
   nav: {
     account: 'Tài khoản'
   },
+  privacy: 'Chính sách bảo mật',
   errors: {
     invalidLogin: 'Số điện thoại hoặc mật khẩu không đúng.',
     phoneRequired: 'Hãy nhập số điện thoại.',

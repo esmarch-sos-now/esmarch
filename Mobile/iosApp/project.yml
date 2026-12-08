@@ -1,0 +1,128 @@
+# XcodeGen spec of the iOS app (SOS NOW). Generate the project with `xcodegen generate` in this folder; the
+# generated iosApp.xcodeproj is not committed. CI (ios-release) includes this file from project.ci.yml to add the
+# Release signing of target iosApp, so keep the target name and the Release config name stable.
+name: iosApp
+
+options:
+  bundleIdPrefix: vn.esmarch
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  developmentLanguage: vi
+
+configs:
+  Debug: debug
+  Release: release
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    # Marketing version and build number; CI overrides them for store builds (tags, run number).
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    # The Gradle build phase reads and writes outside the sandbox (Kotlin framework, Compose resources).
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+packages:
+  # Crashlytics is always linked; it only starts when GoogleService-Info.plist is bundled (see iOSApp.swift).
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    majorVersion: 12.0.0
+
+targets:
+  iosApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      # Info.plist is referenced by INFOPLIST_FILE (XcodeGen never copies it as a resource);
+      # GoogleService-Info.plist is picked up as a resource when CI writes it before `xcodegen generate`.
+      - path: iosApp
+    dependencies:
+      - package: Firebase
+        product: FirebaseCrashlytics
+    settings:
+      base:
+        PRODUCT_NAME: SOS NOW
+        PRODUCT_BUNDLE_IDENTIFIER: vn.esmarch.app
+        INFOPLIST_FILE: iosApp/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # Kotlin framework "Shared" (static) written by :shared:embedAndSignAppleFrameworkForXcode
+        FRAMEWORK_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+        # -ObjC keeps the Objective-C classes of static libraries (Firebase registers its components from them)
+        OTHER_LDFLAGS:
+          - $(inherited)
+          - -ObjC
+          - -framework
+          - Shared
+        # Backend URL baked into Info.plist (EsmarchBackendUrl). Deliberately not defined here: Xcode exposes
+        # environment variables as build settings with the lowest precedence, so `ESMARCH_BACKEND_URL=https://…
+        # xcodebuild …` (ios-release) fills it in, and an unset variable expands to "" (offline list and demo mode).
+        # Local builds can pass it on the xcodebuild command line or in a user-defined setting instead.
+      configs:
+        Debug:
+          CODE_SIGN_STYLE: Automatic
+          DEBUG_INFORMATION_FORMAT: dwarf
+        Release:
+          # Release signing (team, profile, identity) is injected by CI through project.ci.yml
+          CODE_SIGN_STYLE: Manual
+          DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+    preBuildScripts:
+      - name: Compile Kotlin Framework
+        basedOnDependencyAnalysis: false
+        shell: /bin/sh
+        script: |
+          if [ "YES" = "$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED" ]; then
+            echo "Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \"YES\""
+            exit 0
+          fi
+          cd "$SRCROOT/.."
+          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+    postBuildScripts:
+      # Uploads the dSYMs of archives to Crashlytics; a no-op without GoogleService-Info.plist.
+      # runOnlyWhenInstalling: only archives run it, so plain (CI simulator) builds never need the dSYM inputs.
+      - name: Upload Crashlytics Symbols
+        runOnlyWhenInstalling: true
+        basedOnDependencyAnalysis: false
+        shell: /bin/sh
+        inputFiles:
+          - ${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}
+          - ${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${PRODUCT_NAME}
+          - ${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Info.plist
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)
+        script: |
+          if [ ! -f "$SRCROOT/iosApp/GoogleService-Info.plist" ]; then
+            echo "No GoogleService-Info.plist: skipping the Crashlytics dSYM upload."
+            exit 0
+          fi
+          run="${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"
+          if [ ! -x "$run" ]; then
+            echo "warning: Crashlytics run script not found at $run; dSYMs were not uploaded."
+            exit 0
+          fi
+          "$run"
+
+schemes:
+  iosApp:
+    build:
+      targets:
+        iosApp: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
