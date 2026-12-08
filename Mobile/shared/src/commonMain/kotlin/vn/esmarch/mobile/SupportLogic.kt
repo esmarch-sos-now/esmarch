@@ -1,6 +1,7 @@
 package vn.esmarch.mobile
 
-import java.util.Locale
+import vn.esmarch.shared.formatDecimal
+import kotlin.math.PI
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.max
@@ -120,7 +121,7 @@ object SupportLogic {
                 '\n' -> append("\\n")
                 '\r' -> append("\\r")
                 '\t' -> append("\\t")
-                else -> if (c < ' ') append(String.format(Locale.ROOT, "\\u%04x", c.code)) else append(c)
+                else -> if (c < ' ') append("\\u" + c.code.toString(16).padStart(4, '0')) else append(c)
             }
         }
         append('"')
@@ -150,7 +151,7 @@ object SupportLogic {
     /** content/facilities.ts formatDistance: "850 m", "1.2 km". */
     fun formatDistance(meters: Double?): String {
         if (meters == null || !meters.isFinite() || meters < 0) return ""
-        return if (meters < 1000) "${meters.roundToLong()} m" else String.format(Locale.US, "%.1f km", meters / 1000)
+        return if (meters < 1000) "${meters.roundToLong()} m" else formatDecimal(meters / 1000, 1) + " km"
     }
 
     class DemoResponder(val id: Int, val latitude: Double, val longitude: Double, val distanceMeters: Double) {
@@ -160,7 +161,7 @@ object SupportLogic {
     private const val EARTH_RADIUS_METERS = 6_371_000.0
 
     fun distanceBetween(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-        val toRadians = { degrees: Double -> degrees * Math.PI / 180 }
+        val toRadians = { degrees: Double -> degrees * PI / 180 }
         val dLat = toRadians(lat2 - lat1)
         val dLng = toRadians(lng2 - lng1)
         val a = sin(dLat / 2).let { it * it } + cos(toRadians(lat1)) * cos(toRadians(lat2)) * sin(dLng / 2).let { it * it }
@@ -170,9 +171,9 @@ object SupportLogic {
     /** lib/support/demo-responders.ts: made-up supporters on a golden-angle spiral around the user. */
     fun demoResponders(latitude: Double, longitude: Double): List<DemoResponder> {
         val latitudeScale = 1 / 111_320.0
-        val longitudeScale = 1 / (111_320.0 * max(cos(latitude * Math.PI / 180), 0.1))
+        val longitudeScale = 1 / (111_320.0 * max(cos(latitude * PI / 180), 0.1))
         return (0 until DEMO_RESPONDER_COUNT).map { index ->
-            val angle = index * 137.5 * Math.PI / 180
+            val angle = index * 137.5 * PI / 180
             val radius = 180.0 + ((index * 7) % DEMO_RESPONDER_COUNT) * 85
             val lat = latitude + cos(angle) * radius * latitudeScale
             val lng = longitude + sin(angle) * radius * longitudeScale

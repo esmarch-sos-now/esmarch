@@ -1,24 +1,5 @@
 package vn.esmarch.mobile
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.app.Activity
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.webkit.JavascriptInterface
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -68,10 +49,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -86,23 +64,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import vn.esmarch.core.CprTiming
 import vn.esmarch.core.FirstAid
 import vn.esmarch.core.Scenario
-import vn.esmarch.platform.CprMetronome
-import vn.esmarch.platform.EmergencyActions
-import java.text.Normalizer
-import java.util.Calendar
-import java.util.Locale
+import vn.esmarch.core.VietnameseText
+import vn.esmarch.shared.AppPermission
+import vn.esmarch.shared.GuidePageChannel
+import vn.esmarch.shared.GuideWebView
+import vn.esmarch.shared.KeepScreenOn
+import vn.esmarch.shared.LocalAppPlatform
+import vn.esmarch.shared.elapsedRealtimeMillis
+import vn.esmarch.shared.localHourOfDay
+import vn.esmarch.shared.toRadians
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -111,7 +89,7 @@ import kotlin.math.sin
 // Content and matching (FrontEnd/src/content/guides3d.ts, situation-screen.tsx, lib/voice/speech.ts)
 // ======================================================================================================================
 
-/** One interactive 3D guide; [file] is a self-contained page in assets/guides/. */
+/** One interactive 3D guide; [file] is a self-contained page in the compose resources files/guides/. */
 data class Guide3DInfo(
     val id: String,
     /** First-aid scenario the guide replaces the text steps for, if any. */
@@ -153,7 +131,7 @@ object Guides3D {
 }
 
 /** JavaScript `text.toLowerCase().normalize("NFC")`. */
-internal fun webNormalize(text: String): String = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFC)
+internal fun webNormalize(text: String): String = VietnameseText.lowerNfc(text)
 
 /** What the situation screen does with a description. */
 sealed interface SituationMatch {
@@ -258,15 +236,6 @@ private val ChipGray = Color(0xFFF1F1F1)
 /** Stage color of the 3D guides (--bg in the guide pages). */
 private val GuideStage = Color(0xFFE6EBF0)
 
-/** Keeps the display on while the calling screen is shown (hands are busy during first aid). */
-@Composable private fun KeepScreenOn() {
-    val view = LocalView.current
-    DisposableEffect(view) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
-}
-
 /** True while the screen's lifecycle is at least STARTED. */
 @Composable private fun rememberForeground(): Boolean {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -332,7 +301,7 @@ private class Chip(val label: String, val icon: ImageVector, val guide: Guide3DI
     var text by rememberSaveable { mutableStateOf("") }
     var notice by rememberSaveable { mutableStateOf<Notice?>(null) }
     var listening by remember { mutableStateOf(false) }
-    val greeting = remember { Situations.greeting(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
+    val greeting = remember { Situations.greeting(localHourOfDay()) }
     val chips = remember {
         val icons = mapOf("ep-bung" to Lucide.Wind, "gay-xuong-dui" to Lucide.Bone, "xuc-thia" to Lucide.Users)
         listOf(Chip(SituationCopy.UNCONSCIOUS, Lucide.UserRound, null)) +
@@ -350,26 +319,19 @@ private class Chip(val label: String, val icon: ImageVector, val guide: Guide3DI
     }
     fun submit() { if (text.trim().length >= 2) ask(text) }
 
-    // Speech is recognised by the Android recogniser (vi-VN), then matched like typed text
-    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    // Speech is recognised by the system recogniser (vi-VN), then matched like typed text
+    val speech = LocalAppPlatform.current.rememberSpeechInput(SituationCopy.MIC_LABEL) { result ->
         listening = false
-        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+        val heard = result.text.orEmpty()
         when {
             heard.isNotBlank() -> { text = heard.take(500); ask(heard) }
-            result.resultCode != Activity.RESULT_CANCELED -> notice = Notice.MIC_FAILED
+            !result.cancelled -> notice = Notice.MIC_FAILED
         }
     }
     fun toggleMic() {
         if (listening) return
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, SituationCopy.MIC_LABEL)
-        }
         // No recogniser on the device: the voice assistant screen takes over, as on the web
-        runCatching { speech.launch(intent) }
-            .onSuccess { notice = null; listening = true }
-            .onFailure { onAssistant() }
+        if (speech()) { notice = null; listening = true } else onAssistant()
     }
 
     Column(
@@ -581,170 +543,66 @@ private val OrbLayers = listOf(
 // Routes.GUIDE_3D: guide-3d.tsx + useStepCommands.ts
 // ======================================================================================================================
 
-/**
- * Host page that embeds the guide like the web does: a sandboxed iframe (scripts only) with `?voice=1`, so the guide
- * narrates every step with its recorded voice. The guide reports `sosnow-guide-step-shown` and
- * `sosnow-live-guide-narration` to its parent; the host forwards them to [GuideBridge] and `sendStep` sends
- * `sosnow-live-guide-step` back, the message the guide already obeys.
- */
-private fun guideHostPage(guide: Guide3DInfo): String = """
-<!doctype html><html lang="vi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body{margin:0;height:100%;overflow:hidden;background:#e6ebf0}iframe{display:block;width:100%;height:100%;border:0;background:#e6ebf0}</style>
-</head><body>
-<iframe id="guide" src="${guide.file}?voice=1" title="${guide.title}" sandbox="allow-scripts" allow="autoplay; fullscreen"></iframe>
-<script>
-const frame = document.getElementById('guide');
-window.addEventListener('message', (event) => {
-  if (event.source !== frame.contentWindow) return;
-  const data = event.data || {};
-  if (typeof data.type !== 'string') return;
-  EsmarchGuide.post(JSON.stringify({ type: data.type, stepIndex: data.stepIndex, active: data.active }));
-});
-function sendStep(index) { frame.contentWindow.postMessage({ type: 'sosnow-live-guide-step', stepIndex: index }, '*'); }
-</script></body></html>
-""".trimIndent()
-
-/** Receives the guide's messages on a WebView thread and hands them to the UI thread. */
-private class GuideBridge(private val onStep: (Int) -> Unit, private val onNarration: (Boolean) -> Unit) {
-    private val main = Handler(Looper.getMainLooper())
-
-    @JavascriptInterface fun post(json: String) {
-        val data = runCatching { JSONObject(json) }.getOrNull() ?: return
-        when (data.optString("type")) {
-            "sosnow-guide-step-shown" -> data.optInt("stepIndex", -1).takeIf { it >= 0 }?.let { step -> main.post { onStep(step) } }
-            "sosnow-live-guide-narration" -> data.optBoolean("active").let { active -> main.post { onNarration(active) } }
-        }
-    }
-}
-
 /** Shared state between the guide messages and the speech listener (all on the main thread). */
 private class CommandGate {
     var step = 0
     /** Speech heard before this time may be the narration coming out of the speaker: ignored. */
     var ignoreUntil = 0L
-    fun ignoring() = SystemClock.elapsedRealtime() < ignoreUntil
-    fun narration(active: Boolean) { ignoreUntil = if (active) Long.MAX_VALUE else SystemClock.elapsedRealtime() + 400 }
-}
-
-/**
- * Keeps an Android [SpeechRecognizer] listening (vi-VN, partial results) and reports the first step command of each
- * phrase. The recogniser ends after every phrase or silence; it is started again after a short pause, longer after an
- * immediate failure so an error cannot loop tightly.
- */
-private class VoiceCommandListener(
-    context: Context,
-    private val gate: CommandGate,
-    private val onCommand: (StepCommand) -> Unit,
-    private val onDenied: () -> Unit,
-) : RecognitionListener {
-    private val handler = Handler(Looper.getMainLooper())
-    private val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
-    private val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
-        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-    }
-    private var live = true
-    private var startedAt = 0L
-    /** One command per phrase: the final result repeats what a partial result already fired. */
-    private var fired = false
-    private val restartTask = Runnable { start() }
-
-    init { recognizer.setRecognitionListener(this) }
-
-    fun start() {
-        if (!live) return
-        startedAt = SystemClock.elapsedRealtime(); fired = false
-        runCatching { recognizer.startListening(intent) }.onFailure { restart() }
-    }
-
-    fun destroy() {
-        live = false
-        handler.removeCallbacks(restartTask)
-        runCatching { recognizer.cancel() }
-        runCatching { recognizer.destroy() }
-    }
-
-    private fun restart() {
-        if (!live) return
-        handler.removeCallbacks(restartTask)
-        val quick = SystemClock.elapsedRealtime() - startedAt < 1000
-        handler.postDelayed(restartTask, if (quick) 1000 else 250)
-    }
-
-    private fun handle(results: Bundle?) {
-        if (fired || gate.ignoring()) return
-        val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
-        val command = heard.firstNotNullOfOrNull { StepCommands.parse(it) } ?: return
-        fired = true
-        onCommand(command)
-    }
-
-    override fun onPartialResults(partialResults: Bundle?) = handle(partialResults)
-    override fun onResults(results: Bundle?) { handle(results); restart() }
-    override fun onError(error: Int) {
-        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { live = false; onDenied() } else restart()
-    }
-    override fun onReadyForSpeech(params: Bundle?) {}
-    override fun onBeginningOfSpeech() {}
-    override fun onRmsChanged(rmsdB: Float) {}
-    override fun onBufferReceived(buffer: ByteArray?) {}
-    override fun onEndOfSpeech() {}
-    override fun onEvent(eventType: Int, params: Bundle?) {}
+    fun ignoring() = elapsedRealtimeMillis() < ignoreUntil
+    fun narration(active: Boolean) { ignoreUntil = if (active) Long.MAX_VALUE else elapsedRealtimeMillis() + 400 }
 }
 
 private enum class CommandStatus { UNSUPPORTED, OFF, DENIED, READING, LISTENING }
 
 /**
  * Full-height 3D guide (web /app/huong-dan/[id]): its own bar with "Quay lại", the title and "Gọi 115" (no app header
- * or bottom bar), the voice command bar, and the guide page in a WebView. Draws the status and navigation bar insets.
+ * or bottom bar), the voice command bar, and the guide page in the platform web view ([GuideWebView]). Draws the
+ * status and navigation bar insets.
  */
-@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable fun Guide3DScreen(guideId: String, onBack: () -> Unit, onCall: () -> Unit) {
     val guide = Guides3D.find(guideId) ?: Guides3D.all.first()
-    val context = LocalContext.current
+    val platform = LocalAppPlatform.current
     val call by rememberUpdatedState(onCall)
     KeepScreenOn()
     val foreground = rememberForeground()
     val gate = remember(guide.id) { CommandGate() }
-    var webView by remember { mutableStateOf<WebView?>(null) }
+    val page = remember(guide.id) { GuidePageChannel() }
 
     // Voice commands ("xong", "nhắc lại", "quay lại", "gọi 115") recognised on the device, no AI
-    val supported = remember { SpeechRecognizer.isRecognitionAvailable(context) }
+    val supported = remember { platform.commandRecognitionAvailable }
     var enabled by rememberSaveable { mutableStateOf(true) }
     var denied by remember { mutableStateOf(false) }
-    var permitted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
-    }
+    var permitted by remember { mutableStateOf(platform.hasPermission(AppPermission.MICROPHONE)) }
     var narrating by remember { mutableStateOf(false) }
     var heard by remember { mutableStateOf<StepCommand?>(null) }
     var heardAt by remember { mutableLongStateOf(0L) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val permission = platform.rememberPermissionRequest(AppPermission.MICROPHONE) { granted ->
         permitted = granted; if (!granted) denied = true
     }
     LaunchedEffect(enabled) {
-        if (supported && enabled && !permitted && !denied) permission.launch(Manifest.permission.RECORD_AUDIO)
+        if (supported && enabled && !permitted && !denied) permission()
     }
     LaunchedEffect(heardAt) { if (heard != null) { delay(2000); heard = null } }
 
     val listening = supported && enabled && permitted && !denied && foreground
     DisposableEffect(listening, guide.id) {
         if (!listening) return@DisposableEffect onDispose {}
-        val listener = VoiceCommandListener(context, gate, { command ->
+        // One command per phrase; speech heard while the guide narrates may be its own voice and is ignored
+        val listener = platform.startCommandListening({ alternatives ->
+            if (gate.ignoring()) return@startCommandListening false
+            val command = alternatives.firstNotNullOfOrNull { StepCommands.parse(it) } ?: return@startCommandListening false
             when (command) {
                 StepCommand.CALL115 -> call()
                 // The page ignores an index past its last step
                 else -> {
                     val delta = when (command) { StepCommand.NEXT -> 1; StepCommand.PREVIOUS -> -1; else -> 0 }
-                    webView?.evaluateJavascript("sendStep(${maxOf(0, gate.step + delta)})", null)
+                    page.sendStep(maxOf(0, gate.step + delta))
                 }
             }
-            heard = command; heardAt = SystemClock.elapsedRealtime()
+            heard = command; heardAt = elapsedRealtimeMillis()
+            true
         }, { denied = true })
-        listener.start()
-        onDispose { listener.destroy() }
+        onDispose { listener.stop() }
     }
 
     val status = when {
@@ -761,54 +619,11 @@ private enum class CommandStatus { UNSUPPORTED, OFF, DENIED, READING, LISTENING 
             denied = false // turning it on again asks for the microphone again
             enabled = !enabled
         }
-        val lifecycle = LocalLifecycleOwner.current.lifecycle
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setBackgroundColor(GuideStage.toArgb())
-                    with(settings) {
-                        // The guides are interactive three.js pages: JavaScript is required. Only bundled assets load:
-                        // network loads are blocked and file/content access is off (android_asset stays readable).
-                        javaScriptEnabled = true
-                        mediaPlaybackRequiresUserGesture = false // step 1 is narrated as soon as the guide opens
-                        blockNetworkLoads = true
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        denyFileUrlAccess()
-                    }
-                    // The guide never navigates; nothing may replace the page
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
-                    }
-                    // Only our bundled host page and guide run in this WebView (no remote content), so exposing the
-                    // bridge to them is safe; it accepts two message types and parses them defensively.
-                    addJavascriptInterface(GuideBridge({ gate.step = it }, { active -> gate.narration(active); narrating = active }), "EsmarchGuide")
-                    loadDataWithBaseURL("file:///android_asset/guides/", guideHostPage(guide), "text/html", "utf-8", null)
-                    webView = this
-                }
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            onRelease = { view -> webView = null; view.stopLoading(); view.destroy() },
-        )
+        GuideWebView(guide.file, guide.title, page, onStepShown = { gate.step = it },
+            onNarration = { active -> gate.narration(active); narrating = active },
+            modifier = Modifier.weight(1f).fillMaxWidth())
         Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars))
-        // Pause the page (narration, animation) while the app is in the background
-        DisposableEffect(lifecycle, webView) {
-            val view = webView ?: return@DisposableEffect onDispose {}
-            val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_PAUSE) view.onPause()
-                if (event == Lifecycle.Event.ON_RESUME) view.onResume()
-            }
-            lifecycle.addObserver(observer)
-            onDispose { lifecycle.removeObserver(observer) }
-        }
     }
-}
-
-/** No cross-file access for scripts of file:// pages (already the default since API 30). */
-@Suppress("DEPRECATION")
-private fun android.webkit.WebSettings.denyFileUrlAccess() {
-    allowFileAccessFromFileURLs = false
-    allowUniversalAccessFromFileURLs = false
 }
 
 /** Bar of the guide page: "Quay lại", the title (truncated, centered) and the brand "Gọi 115" pill. */
@@ -911,7 +726,7 @@ private fun android.webkit.WebSettings.denyFileUrlAccess() {
     onCall: () -> Unit,
     onFinish: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val platform = LocalAppPlatform.current
     KeepScreenOn()
     val index = stepIndex.coerceIn(scenario.steps.indices)
     val step = scenario.steps[index]
@@ -983,9 +798,7 @@ private fun android.webkit.WebSettings.denyFileUrlAccess() {
         FlowRow(Modifier.padding(top = 12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             itemVerticalAlignment = Alignment.CenterVertically) {
             TextAction("Kết thúc hướng dẫn", Lucide.X, onFinish)
-            TextAction("Nguồn: St John Ambulance", Lucide.ExternalLink, {
-                EmergencyActions.launch(context, Intent(Intent.ACTION_VIEW, scenario.source.toUri()))
-            })
+            TextAction("Nguồn: St John Ambulance", Lucide.ExternalLink, { platform.openUrl(scenario.source) })
         }
     }
 }
@@ -1008,11 +821,11 @@ private fun android.webkit.WebSettings.denyFileUrlAccess() {
  * starts or pauses the rhythm, with sound and vibration options. The screen stays on; [calm] removes the pulse motion.
  */
 @Composable fun CprRhythmScreen(calm: Boolean, onCall: () -> Unit) {
-    val context = LocalContext.current
+    val platform = LocalAppPlatform.current
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     KeepScreenOn()
-    val metronome = remember { CprMetronome(context) }
+    val metronome = remember { platform.createMetronome() }
     var running by remember { mutableStateOf(false) }
     var sound by rememberSaveable { mutableStateOf(true) }
     var haptics by rememberSaveable { mutableStateOf(true) }
@@ -1100,7 +913,7 @@ private fun android.webkit.WebSettings.denyFileUrlAccess() {
 /** CSS linear-gradient(160deg, #e5484d, #f07b7b) of the SOS button. */
 private val SosGradient = object : ShaderBrush() {
     override fun createShader(size: Size): Shader {
-        val angle = Math.toRadians(160.0)
+        val angle = toRadians(160.0)
         val dx = sin(angle).toFloat(); val dy = -cos(angle).toFloat()
         val half = (abs(dx) * size.width + abs(dy) * size.height) / 2f
         val c = Offset(size.width / 2f, size.height / 2f)

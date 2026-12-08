@@ -1,6 +1,5 @@
 package vn.esmarch.mobile
 
-import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
@@ -54,7 +53,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -118,12 +116,10 @@ private val chatSaver = listSaver<SnapshotStateList<ChatLine>, String>(
     },
 )
 
-/** True when the system animator duration scale is 0 (animations turned off in developer options or accessibility). */
+/** True when system animations are off (Android animator scale 0 in developer options or accessibility, iOS Reduce Motion). */
 @Composable internal fun rememberAnimationsOff(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
-    }
+    val platform = vn.esmarch.shared.LocalAppPlatform.current
+    return remember(platform) { platform.animationsDisabled }
 }
 
 /**

@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -30,7 +31,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import org.jetbrains.compose.resources.Font
+import vn.esmarch.shared.resources.*
 
 // ---- Brand tokens (FrontEnd/src/app/globals.css) ----
 val Brand = Color(0xFFDA361A)
@@ -60,14 +62,19 @@ val SosPink = Color(0xFFF07B7B)
 /** shadcn `--input` border color of form fields. */
 val InputLine = Color(0xFFDCDCDC)
 
-/** Inter, the single font of the web app (static instances of Inter 4, latin + vietnamese subset). */
-val Inter: FontFamily = FontFamily(
-    Font(R.font.inter_regular, FontWeight.Normal),
-    Font(R.font.inter_medium, FontWeight.Medium),
-    Font(R.font.inter_semibold, FontWeight.SemiBold),
-    Font(R.font.inter_bold, FontWeight.Bold),
-    Font(R.font.inter_extrabold, FontWeight.ExtraBold),
-    Font(R.font.inter_black, FontWeight.Black),
+/** Inter, the single font of the web app (static instances of Inter 4, latin + vietnamese subset); set by [EsmarchTheme]. */
+val Inter: FontFamily @Composable @ReadOnlyComposable get() = LocalInter.current
+
+private val LocalInter = staticCompositionLocalOf<FontFamily> { FontFamily.Default }
+
+/** Loads the Inter weights from the compose resources (font/). */
+@Composable private fun interFamily(): FontFamily = FontFamily(
+    Font(Res.font.inter_regular, FontWeight.Normal),
+    Font(Res.font.inter_medium, FontWeight.Medium),
+    Font(Res.font.inter_semibold, FontWeight.SemiBold),
+    Font(Res.font.inter_bold, FontWeight.Bold),
+    Font(Res.font.inter_extrabold, FontWeight.ExtraBold),
+    Font(Res.font.inter_black, FontWeight.Black),
 )
 
 // ---- Shapes (web --radius is 1rem: rounded-lg 16, rounded-2xl 28.8, rounded-full) ----
@@ -85,13 +92,15 @@ val LocalTextScale = staticCompositionLocalOf { 1f }
 /** [size] in sp, scaled by [LocalTextScale]. */
 @Composable fun scaledSp(size: Float) = (size * LocalTextScale.current).sp
 
-private fun TextStyle.inter(scale: Float = 1f) =
-    copy(fontFamily = Inter, fontSize = fontSize * scale, lineHeight = lineHeight * scale)
+private fun TextStyle.withFont(family: FontFamily, scale: Float = 1f) =
+    copy(fontFamily = family, fontSize = fontSize * scale, lineHeight = lineHeight * scale)
 
 @Composable fun EsmarchTheme(large: Boolean = false, content: @Composable () -> Unit) {
     val factor = if (large) 1.18f else 1f
-    val typography = remember(factor) {
+    val family = interFamily()
+    val typography = remember(factor, family) {
         val base = Typography()
+        fun TextStyle.inter(scale: Float = 1f) = withFont(family, scale)
         base.copy(
             displayLarge = base.displayLarge.inter(), displayMedium = base.displayMedium.inter(), displaySmall = base.displaySmall.inter(),
             headlineLarge = base.headlineLarge.inter(), headlineMedium = base.headlineMedium.inter(), headlineSmall = base.headlineSmall.inter(),
@@ -114,7 +123,7 @@ private fun TextStyle.inter(scale: Float = 1f) =
         errorContainer = BrandSoft, onErrorContainer = BrandDark, scrim = Color.Black,
     )
     MaterialTheme(colorScheme = colors, typography = typography) {
-        CompositionLocalProvider(LocalContentColor provides Ink, LocalTextScale provides factor, content = content)
+        CompositionLocalProvider(LocalContentColor provides Ink, LocalTextScale provides factor, LocalInter provides family, content = content)
     }
 }
 

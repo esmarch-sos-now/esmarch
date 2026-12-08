@@ -1,14 +1,5 @@
 package vn.esmarch.mobile
 
-import android.Manifest
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.location.Location
-import android.os.SystemClock
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -48,12 +39,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -78,17 +67,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.core.content.edit
-import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import vn.esmarch.platform.EmergencyActions
+import vn.esmarch.shared.AppPermission
+import vn.esmarch.shared.Endpoint
+import vn.esmarch.shared.GeoFix
+import vn.esmarch.shared.KeyValueStore
+import vn.esmarch.shared.LocalAppPlatform
+import vn.esmarch.shared.elapsedRealtimeNanos
+import vn.esmarch.shared.toRadians
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -225,8 +216,7 @@ private val SectionShape = CardShape
 
 // ---- Persisted request (web: sessionStorage "sos-support-request") ----
 
-private class SavedSupportRequest(context: Context) {
-    private val prefs = context.getSharedPreferences("esmarch_support", Context.MODE_PRIVATE)
+private class SavedSupportRequest(private val prefs: KeyValueStore) {
     fun load(): Pair<String, CreatedSupportRequest>? {
         val base = prefs.getString("base", null) ?: return null
         val id = prefs.getString("id", null) ?: return null
@@ -234,19 +224,15 @@ private class SavedSupportRequest(context: Context) {
         return base to CreatedSupportRequest(id, token, prefs.getInt("invited", 0), prefs.getString("expires", "") ?: "")
     }
     fun save(base: String, request: CreatedSupportRequest?) {
-        prefs.edit {
-            if (request == null) clear()
-            else putString("base", base).putString("id", request.id).putString("token", request.token)
-                .putInt("invited", request.invitedCount).putString("expires", request.expiresAt)
+        if (request == null) prefs.clear()
+        else {
+            prefs.putString("base", base); prefs.putString("id", request.id); prefs.putString("token", request.token)
+            prefs.putInt("invited", request.invitedCount); prefs.putString("expires", request.expiresAt)
         }
     }
 }
 
-private fun hasLocationPermission(context: Context) =
-    context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-        context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-
-private fun Location.isFresh() = SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos <= SupportLogic.MAX_LOCATION_AGE_MS * 1_000_000
+private fun GeoFix.isFresh() = elapsedRealtimeNanos() - elapsedRealtimeNanos <= SupportLogic.MAX_LOCATION_AGE_MS * 1_000_000
 
 private object Phase {
     const val FORM = "form"; const val SENDING = "sending"; const val SEARCHING = "searching"; const val ACCEPTED = "accepted"
@@ -259,7 +245,7 @@ private object Phase {
  * one it runs the web demo (made-up nearby supporters and a simulated call). [onLocate] asks for the position.
  */
 @Composable fun FindHelpersScreen(
-    location: Location?,
+    location: GeoFix?,
     locating: Boolean,
     endpoint: String,
     calm: Boolean,
@@ -268,10 +254,10 @@ private object Phase {
     onFacilities: () -> Unit,
     onBecomeSupporter: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val platform = LocalAppPlatform.current
     val scope = rememberCoroutineScope()
-    val saved = remember { SavedSupportRequest(context) }
-    val demoMode = endpoint.isBlank() || !EmergencyActions.validEndpoint(endpoint)
+    val saved = remember { SavedSupportRequest(platform.supportPrefs) }
+    val demoMode = endpoint.isBlank() || !Endpoint.valid(endpoint)
 
     var phase by rememberSaveable { mutableStateOf(Phase.FORM) }
     var ended by rememberSaveable { mutableStateOf(RequesterCopy.ENDED_COMPLETED) }
@@ -300,7 +286,7 @@ private object Phase {
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(Unit) { if (location == null && !locating) { asked = true; onLocate() } }
-    val granted = remember(resumeTick, locating, location) { hasLocationPermission(context) }
+    val granted = remember(resumeTick, locating, location) { platform.hasPermission(AppPermission.LOCATION) }
     val fresh = location != null && location.isFresh()
 
     fun finish(reason: String) { saved.save("", null); active = null; ended = reason; phase = Phase.ENDED }
@@ -359,7 +345,7 @@ private object Phase {
                     // Photos go up right after the request exists; invited supporters see them as they arrive
                     var failed = 0
                     for (uri in photos.toList()) {
-                        val jpeg = SupportApi.compressPhoto(context, uri.toUri())
+                        val jpeg = platform.compressPhoto(uri)
                         if (jpeg == null || !SupportApi.uploadPhoto(base, created, jpeg)) failed++
                     }
                     if (failed > 0) mediaNote = RequesterCopy.mediaFailed(failed)
@@ -403,7 +389,7 @@ private object Phase {
             }
             Phase.SEARCHING -> Searching(info, mediaNote, noOneYet, calm, onCall, onFacilities, ::cancel)
             Phase.ACCEPTED -> info?.responder?.let { responder ->
-                Accepted(responder, { dial(context, responder.contactPhone) }, ::cancel)
+                Accepted(responder, { platform.dial(SupportLogic.cleanPhone(responder.contactPhone)) }, ::cancel)
             } ?: Searching(info, mediaNote, noOneYet, calm, onCall, onFacilities, ::cancel)
             Phase.ENDED -> ResultCard(ended) { SupportPill(RequesterCopy.AGAIN, ::restart) }
             Phase.NONE -> ResultCard(RequesterCopy.NONE, RequesterCopy.NONE_HINT) {
@@ -422,10 +408,6 @@ private object Phase {
         }
         Text(prompt, Modifier.padding(top = 16.dp), color = Gray, fontFamily = Inter, fontSize = scaledSp(14f), lineHeight = scaledSp(20f))
     }
-}
-
-private fun dial(context: Context, phone: String) {
-    EmergencyActions.launch(context, Intent(Intent.ACTION_DIAL, ("tel:" + SupportLogic.cleanPhone(phone)).toUri()))
 }
 
 @Composable private fun RequestForm(
@@ -482,16 +464,16 @@ private fun dial(context: Context, phone: String) {
 /** "Ảnh hiện trường": Android photo picker, up to [SupportLogic.MAX_PHOTOS] thumbnails with a remove button. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun PhotoPicker(photos: MutableList<String>, enabled: Boolean) {
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(SupportLogic.MAX_PHOTOS)) { uris ->
+    val picker = LocalAppPlatform.current.rememberPhotoPicker(SupportLogic.MAX_PHOTOS) { picked ->
         val room = SupportLogic.MAX_PHOTOS - photos.size
-        uris.map { it.toString() }.filter { it !in photos }.take(max(0, room)).forEach { photos.add(it) }
+        picked.filter { it !in photos }.take(max(0, room)).forEach { photos.add(it) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SupportFieldLabel("Ảnh hiện trường", optionalNote = "(không bắt buộc)")
         val canAdd = enabled && photos.size < SupportLogic.MAX_PHOTOS
         Row(Modifier.heightIn(min = 44.dp).alpha(if (canAdd) 1f else .5f).clip(PillShape).background(Paper).border(1.dp, Line, PillShape)
             .clickable(enabled = canAdd, role = Role.Button) {
-                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                picker()
             }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Lucide.ImagePlus, null, Modifier.size(16.dp), tint = Ink)
             Spacer(Modifier.width(8.dp))
@@ -507,10 +489,8 @@ private fun dial(context: Context, phone: String) {
 }
 
 @Composable private fun PhotoThumb(uri: String, label: String, enabled: Boolean, onRemove: () -> Unit) {
-    val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(null, uri) {
-        value = withContext(Dispatchers.IO) { runCatching { SupportApi.decodeSampled(context, uri.toUri(), 192)?.asImageBitmap() }.getOrNull() }
-    }
+    val platform = LocalAppPlatform.current
+    val bitmap by produceState<ImageBitmap?>(null, uri) { value = platform.loadPhotoThumbnail(uri, 192) }
     val shape = SupportFieldShape
     Box(Modifier.size(96.dp).clip(shape).border(1.dp, Line, shape).background(GraySoft)) {
         bitmap?.let { Image(it, label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -561,7 +541,7 @@ private fun dial(context: Context, phone: String) {
 
 /** CSS linear-gradient(160deg, #e5484d, #f07b7b) over a square of [side] px. */
 private fun sosGradient(side: Float): Brush {
-    val angle = Math.toRadians(160.0)
+    val angle = toRadians(160.0)
     val dx = kotlin.math.sin(angle).toFloat(); val dy = -kotlin.math.cos(angle).toFloat()
     val half = side * (kotlin.math.abs(dx) + kotlin.math.abs(dy)) / 2
     val center = Offset(side / 2, side / 2)
@@ -705,7 +685,7 @@ private fun sosGradient(side: Float): Brush {
             drawCircle(Emerald600.copy(alpha = .18f), (ring * pxPerMeter).toFloat(), center, style = Stroke(1.5f))
             ring += 500.0
         }
-        val metersPerLng = 111_320.0 * cos(latitude * Math.PI / 180)
+        val metersPerLng = 111_320.0 * cos(latitude * kotlin.math.PI / 180)
         fun point(r: SupportLogic.DemoResponder) = Offset(
             center.x + ((r.longitude - longitude) * metersPerLng * pxPerMeter).toFloat(),
             center.y - ((r.latitude - latitude) * 111_320.0 * pxPerMeter).toFloat(),

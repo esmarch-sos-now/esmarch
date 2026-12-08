@@ -1,7 +1,7 @@
 package vn.esmarch.mobile
 
 import vn.esmarch.core.QuizQuestion
-import java.time.LocalDate
+import vn.esmarch.shared.CalendarDate
 
 /** One day of the 7-day strip (day-log.ts recentDays). */
 data class PracticeDay(val key: String, val label: String, val number: Int)
@@ -17,7 +17,7 @@ object PracticeDayLog {
     private val WEEKDAYS = listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN") // DayOfWeek.MONDAY..SUNDAY
     private val KEY = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
-    fun dateKey(date: LocalDate): String = date.toString()
+    fun dateKey(date: CalendarDate): String = date.toString()
 
     /** Reads a stored log, dropping malformed days, unknown movements and empty days (parseDayLog + knownMoves). */
     fun parse(raw: String?): Map<String, List<String>> {
@@ -33,7 +33,7 @@ object PracticeDayLog {
     }
 
     fun encode(log: Map<String, List<String>>): String =
-        log.filterValues { it.isNotEmpty() }.toSortedMap().entries.joinToString(";") { "${it.key}=${it.value.joinToString(",")}" }
+        log.filterValues { it.isNotEmpty() }.entries.sortedBy { it.key }.joinToString(";") { "${it.key}=${it.value.joinToString(",")}" }
 
     /** Ticks or unticks [id] on [day]; a day without movements is removed. */
     fun toggle(log: Map<String, List<String>>, day: String, id: String): Map<String, List<String>> {
@@ -42,13 +42,13 @@ object PracticeDayLog {
         return if (next.isEmpty()) log - day else log + (day to next)
     }
 
-    fun recentDays(today: LocalDate, count: Int = 7): List<PracticeDay> = (count - 1 downTo 0).map { back ->
+    fun recentDays(today: CalendarDate, count: Int = 7): List<PracticeDay> = (count - 1 downTo 0).map { back ->
         val date = today.minusDays(back.toLong())
-        PracticeDay(dateKey(date), WEEKDAYS[date.dayOfWeek.value - 1], date.dayOfMonth)
+        PracticeDay(dateKey(date), WEEKDAYS[date.dayOfWeek - 1], date.day)
     }
 
     /** Days in a row with practice, ending today, or yesterday when today has nothing yet (streakEnding). */
-    fun streakEnding(log: Map<String, List<String>>, today: LocalDate): Int {
+    fun streakEnding(log: Map<String, List<String>>, today: CalendarDate): Int {
         var cursor = if (log.containsKey(dateKey(today))) today else today.minusDays(1)
         var days = 0
         while (log.containsKey(dateKey(cursor))) { days++; cursor = cursor.minusDays(1) }

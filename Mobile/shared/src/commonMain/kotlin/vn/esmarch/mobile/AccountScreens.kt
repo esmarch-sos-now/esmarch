@@ -1,6 +1,5 @@
 package vn.esmarch.mobile
 
-import android.app.Activity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,8 +27,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -49,9 +46,14 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
 import kotlinx.coroutines.launch
-import vn.esmarch.platform.EmergencyActions
+import org.jetbrains.compose.resources.painterResource
+import vn.esmarch.shared.Endpoint
+import vn.esmarch.shared.LightSystemBarIcons
+import vn.esmarch.shared.resources.Res
+import vn.esmarch.shared.resources.hero_illustration
+import vn.esmarch.shared.resources.landing_hands
+import vn.esmarch.shared.resources.logo_mark
 
 private val OkGreen = Color(0xFF1E7D3A)
 private val OkSoft = Color(0xFFF1FBF4)
@@ -112,7 +114,7 @@ private object SettingsCopy {
     onEndpointSave: (String) -> Unit,
     onNotifications: () -> Unit,
     onTtsSettings: () -> Unit,
-    onDevices: () -> Unit,
+    onDevices: (() -> Unit)?,
     onCall: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 40.dp, bottom = 64.dp),
@@ -134,7 +136,7 @@ private object SettingsCopy {
     onEndpointSave: (String) -> Unit,
     onNotifications: () -> Unit,
     onTtsSettings: () -> Unit,
-    onDevices: () -> Unit,
+    onDevices: (() -> Unit)?,
     onCall: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 64.dp),
@@ -214,7 +216,7 @@ private object SettingsCopy {
 @Composable private fun SettingsSections(
     large: Boolean, calm: Boolean, endpoint: String,
     onLargeChange: (Boolean) -> Unit, onCalmChange: (Boolean) -> Unit, onEndpointSave: (String) -> Unit,
-    onNotifications: () -> Unit, onTtsSettings: () -> Unit, onDevices: () -> Unit,
+    onNotifications: () -> Unit, onTtsSettings: () -> Unit, onDevices: (() -> Unit)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(SettingsCopy.TITLE, Modifier.semantics { heading() }, color = Ink, fontFamily = Inter, fontWeight = FontWeight.Black,
@@ -232,8 +234,11 @@ private object SettingsCopy {
             LinkRow(Lucide.Bell, SettingsCopy.NOTIFICATIONS, onNotifications)
             HorizontalDivider(thickness = 1.dp, color = Line)
             LinkRow(Lucide.Volume2, SettingsCopy.TTS, onTtsSettings)
-            HorizontalDivider(thickness = 1.dp, color = Line)
-            LinkRow(Lucide.Watch, SettingsCopy.DEVICES, onDevices)
+            // Only where a watch app exists (not on iOS)
+            if (onDevices != null) {
+                HorizontalDivider(thickness = 1.dp, color = Line)
+                LinkRow(Lucide.Watch, SettingsCopy.DEVICES, onDevices)
+            }
         }
         ServerCard(endpoint, onEndpointSave)
         SurfaceCard(Modifier.fillMaxWidth(), spacing = 6.dp) {
@@ -288,7 +293,7 @@ private object SettingsCopy {
             color = if (error) Brand else OkGreen, fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = scaledSp(14f))
         SupportPill(SettingsCopy.SAVE, {
             val value = draft.trim()
-            if (value.isEmpty() || EmergencyActions.validEndpoint(value)) {
+            if (value.isEmpty() || Endpoint.valid(value)) {
                 onSave(value); error = false
                 message = if (value.isEmpty()) SettingsCopy.CLEARED else SettingsCopy.SAVED
             } else { error = true; message = SettingsCopy.INVALID }
@@ -414,19 +419,7 @@ private object LandingCopy {
     val pager = rememberPagerState { 3 }
     val scope = rememberCoroutineScope()
     // White system bar icons on the dark slides; restored when the onboarding closes
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val window = (view.context as? Activity)?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        val status = controller?.isAppearanceLightStatusBars
-        val navigation = controller?.isAppearanceLightNavigationBars
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
-        onDispose {
-            if (status != null) controller.isAppearanceLightStatusBars = status
-            if (navigation != null) controller.isAppearanceLightNavigationBars = navigation
-        }
-    }
+    LightSystemBarIcons()
     Box(Modifier.fillMaxSize().background(LandingBg)) {
         HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
             when (page) {
@@ -439,7 +432,7 @@ private object LandingCopy {
         Row(Modifier.fillMaxWidth().background(Color(0xF216181A)).statusBarsPadding().height(64.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clearAndSetSemantics { contentDescription = "SOSNOW - Trang chủ" }, verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.logo_mark), null, Modifier.height(32.dp), contentScale = ContentScale.FillHeight)
+                Image(painterResource(Res.drawable.logo_mark), null, Modifier.height(32.dp), contentScale = ContentScale.FillHeight)
                 Spacer(Modifier.width(8.dp))
                 Text("SOS NOW", color = Paper, fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 17.sp, lineHeight = 17.sp)
             }
@@ -485,7 +478,7 @@ private val SlideBottom = 120.dp
 
 @Composable private fun HeroSlide() {
     Box(Modifier.fillMaxSize()) {
-        Image(painterResource(R.drawable.landing_hands), LandingCopy.IMAGE_ALT, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+        Image(painterResource(Res.drawable.landing_hands), LandingCopy.IMAGE_ALT, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
             alignment = androidx.compose.ui.BiasAlignment(.24f, 0f))
         // Mobile hero overlay: linear-gradient(to bottom, rgba(17,17,17,.55) 0%, rgba(17,17,17,.75) 55%, #111 100%)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to LandingBg.copy(alpha = .55f), .55f to LandingBg.copy(alpha = .75f), 1f to LandingBg)))
@@ -522,12 +515,12 @@ private val stripes = Brush.horizontalGradient(0f to Color(0xFF333333), .16f to 
     SlideColumn {
         FramePill(LandingCopy.PROBLEM_LABEL)
         SlideTitle(LandingCopy.PROBLEM_TITLE)
-        Image(painterResource(R.drawable.hero_illustration), null, Modifier.padding(top = 20.dp).fillMaxWidth().height(170.dp)
+        Image(painterResource(Res.drawable.hero_illustration), null, Modifier.padding(top = 20.dp).fillMaxWidth().height(170.dp)
             .clip(RoundedCornerShape(20.dp)).background(Paper), contentScale = ContentScale.Fit)
         Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             LandingCopy.problems.forEachIndexed { index, (icon, title, text) ->
                 Box(Modifier.fillMaxWidth().background(stripes).border(2.dp, Color(0xFFE9E9E9)).padding(18.dp)) {
-                    Text("%02d".format(index + 1), Modifier.align(Alignment.TopEnd), color = Paper.copy(alpha = .12f), fontFamily = Inter,
+                    Text((index + 1).toString().padStart(2, '0'), Modifier.align(Alignment.TopEnd), color = Paper.copy(alpha = .12f), fontFamily = Inter,
                         fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, lineHeight = 32.sp)
                     Column {
                         Box(Modifier.size(44.dp).clip(CircleShape).border(1.dp, Paper.copy(alpha = .25f), CircleShape), contentAlignment = Alignment.Center) {

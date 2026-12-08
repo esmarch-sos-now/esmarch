@@ -1,6 +1,5 @@
 package vn.esmarch.mobile
 
-import android.content.SharedPreferences
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,7 +51,9 @@ import androidx.compose.ui.unit.em
 import kotlinx.coroutines.delay
 import vn.esmarch.core.QuizQuestion
 import vn.esmarch.core.quizQuestions
-import java.time.LocalDate
+import vn.esmarch.shared.CalendarDate
+import vn.esmarch.shared.KeyValueStore
+import vn.esmarch.shared.localToday
 
 // ---- Tokens of the practice pages (stroke-practice, practice.css, course-learning.tsx) ----
 private val CautionText = Color(0xFF6D4A00)
@@ -68,7 +69,7 @@ private val TrackGray = Color(0xFFF1F1F1)
 private val LgShape = RoundedCornerShape(16.dp)
 private val XlShape = RoundedCornerShape(22.4.dp)
 
-/** SharedPreferences key of the day log (web localStorage DAY_STORAGE_KEY). */
+/** Preference key of the day log (web localStorage DAY_STORAGE_KEY). */
 const val PRACTICE_DAYS_KEY = "sos-now-stroke-days"
 
 private class Move(val id: String, val title: String, val text: String)
@@ -124,7 +125,7 @@ private val frames = listOf(
  * FAST signs, then the entry to the quiz. The web drill reads the camera with MediaPipe; here it is a timed walk-through
  * of the same three poses that does not score anything. [speak] reads each pose prompt aloud.
  */
-@Composable fun PracticeScreen(prefs: SharedPreferences, quizBest: Int, quizTotal: Int, onQuiz: () -> Unit, speak: (String) -> Boolean) {
+@Composable fun PracticeScreen(prefs: KeyValueStore, quizBest: Int, quizTotal: Int, onQuiz: () -> Unit, speak: (String) -> Boolean) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 40.dp, bottom = 64.dp)) {
         Title1("Nhận biết đột quỵ")
         DailyPractice(prefs)
@@ -134,14 +135,14 @@ private val frames = listOf(
     }
 }
 
-@Composable private fun DailyPractice(prefs: SharedPreferences) {
-    val today = remember { LocalDate.now() }
+@Composable private fun DailyPractice(prefs: KeyValueStore) {
+    val today = remember { localToday() }
     val todayKey = PracticeDayLog.dateKey(today)
     var log by remember { mutableStateOf(PracticeDayLog.parse(prefs.getString(PRACTICE_DAYS_KEY, null))) }
     val moves = log[todayKey].orEmpty()
     fun toggle(id: String) {
         log = PracticeDayLog.toggle(log, todayKey, id)
-        prefs.edit().putString(PRACTICE_DAYS_KEY, PracticeDayLog.encode(log)).apply()
+        prefs.putString(PRACTICE_DAYS_KEY, PracticeDayLog.encode(log))
     }
     // No visible section title; the name is for screen readers only
     Column(Modifier.padding(top = 24.dp).semantics { contentDescription = "Năm động tác trong video" }) {
@@ -175,7 +176,7 @@ private val frames = listOf(
 }
 
 /** The 7 day circles joined by a line where two practiced days follow each other. */
-@Composable private fun WeekStrip(log: Map<String, List<String>>, today: LocalDate) {
+@Composable private fun WeekStrip(log: Map<String, List<String>>, today: CalendarDate) {
     val days = remember(today) { PracticeDayLog.recentDays(today) }
     val todayKey = PracticeDayLog.dateKey(today)
     val done = days.map { log.containsKey(it.key) }
@@ -318,8 +319,8 @@ private enum class DrillPhase { IDLE, COUNTDOWN, POSE, DONE }
 }
 
 /** White stage text with the soft dark text shadow of practice.css. */
-private val StageCaption = TextStyle(color = Color.White, fontFamily = Inter,
-    shadow = Shadow(Color.Black.copy(alpha = .7f), Offset(0f, 1f), 8f))
+private val StageCaptionBase = TextStyle(color = Color.White, shadow = Shadow(Color.Black.copy(alpha = .7f), Offset(0f, 1f), 8f))
+private val StageCaption: TextStyle @Composable get() = StageCaptionBase.copy(fontFamily = Inter)
 
 // pose-frames.tsx outlines (viewBox 320 x 420), ellipses and circles written as arcs
 private val portraitPaths = listOf(

@@ -1,10 +1,5 @@
 package vn.esmarch.mobile
 
-import android.content.Context
-import android.content.Intent
-import android.location.Location
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
@@ -40,7 +35,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -61,11 +55,13 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.net.toUri
 import vn.esmarch.core.FirstAid
 import vn.esmarch.core.Session
-import vn.esmarch.platform.EmergencyActions
-import java.util.Locale
+import vn.esmarch.shared.GeoFix
+import vn.esmarch.shared.LocalAppPlatform
+import vn.esmarch.shared.formatDecimal
+import vn.esmarch.shared.roundHalfUp
+import vn.esmarch.shared.toRadians
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -122,12 +118,10 @@ private val HoursText = Color(0xFF8A5A00)
 /** CSS `ease-out`. */
 private val EaseOut = CubicBezierEasing(0f, 0f, .58f, 1f)
 
-/** True when the system animator duration scale is 0 (the Android counterpart of prefers-reduced-motion). */
+/** True when system animations are off (Android animator scale 0, iOS Reduce Motion), like prefers-reduced-motion. */
 @Composable private fun reducedMotion(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }
+    val platform = LocalAppPlatform.current
+    return remember(platform) { platform.animationsDisabled }
 }
 
 // ---- SOS ----
@@ -205,7 +199,7 @@ private val EaseOut = CubicBezierEasing(0f, 0f, .58f, 1f)
             .clip(CircleShape)
             .drawWithCache {
                 // CSS gradient line for 160deg: direction (sin a, -cos a), length w|sin a| + h|cos a|
-                val angle = Math.toRadians(160.0)
+                val angle = toRadians(160.0)
                 val dx = sin(angle).toFloat(); val dy = -cos(angle).toFloat()
                 val half = (size.width * abs(dx) + size.height * abs(dy)) / 2
                 val center = Offset(size.width / 2, size.height / 2)
@@ -266,7 +260,7 @@ private enum class LocateStatus { LOADING, READY, ERROR }
 @Composable fun FacilitiesScreen(
     startWithCallDialog: Boolean,
     onCallDialogShown: () -> Unit,
-    location: Location?,
+    location: GeoFix?,
     locating: Boolean,
     locationFailed: Boolean,
     endpoint: String,
@@ -274,7 +268,7 @@ private enum class LocateStatus { LOADING, READY, ERROR }
     onCall: () -> Unit,
     onNotice: (String) -> Unit,
 ) {
-    val context = LocalContext.current
+    val platform = LocalAppPlatform.current
     var dialog by rememberSaveable { mutableStateOf(startWithCallDialog) }
     var requested by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -299,7 +293,7 @@ private enum class LocateStatus { LOADING, READY, ERROR }
     LaunchedEffect(searchPoint, endpoint, reload) {
         if (searchPoint == null) return@LaunchedEffect
         loading = true
-        try { result = FacilitiesRepository.nearby(context, endpoint, searchPoint) } finally { loading = false }
+        try { result = FacilitiesRepository.nearby(endpoint, searchPoint) } finally { loading = false }
     }
     val facilities = result?.facilities.orEmpty()
 
@@ -337,8 +331,10 @@ private enum class LocateStatus { LOADING, READY, ERROR }
         }
         itemsIndexed(facilities, key = { _, facility -> facility.id }) { index, facility ->
             FacilityCard(index, facility, Modifier.padding(top = 12.dp),
-                onDial = { number -> if (!dial(context, number)) onNotice(FacilityCopy.NO_DIALER) },
-                onDirections = { if (!openDirections(context, facility)) onNotice(FacilityCopy.NO_MAPS) })
+                onDial = { number -> if (!platform.dial(number)) onNotice(FacilityCopy.NO_DIALER) },
+                onDirections = {
+                    if (!platform.openMapsDirections(facility.latitude, facility.longitude, facility.name)) onNotice(FacilityCopy.NO_MAPS)
+                })
         }
         item(key = "source") {
             Text(FacilityCopy.SOURCE, Modifier.padding(top = 20.dp), color = Gray, fontFamily = Inter,
@@ -349,7 +345,7 @@ private enum class LocateStatus { LOADING, READY, ERROR }
     if (dialog) Call115Dialog(onDismiss = { dialog = false }, onCall = { dialog = false; onCall() })
 }
 
-private fun round4(value: Double) = Math.round(value * 10_000) / 10_000.0
+private fun round4(value: Double) = roundHalfUp(value * 10_000) / 10_000.0
 
 /** LocateFixed icon, the status text (brand when locating failed) and the "Thử định vị lại" pill. */
 @Composable private fun LocationStatus(status: LocateStatus, onRetry: () -> Unit, modifier: Modifier = Modifier) {
@@ -396,7 +392,7 @@ private fun round4(value: Double) = Math.round(value * 10_000) / 10_000.0
         Column(Modifier.weight(1f)) {
             val (title, detail) = when {
                 status == LocateStatus.READY && point != null ->
-                    FacilityCopy.YOUR_LOCATION to String.format(Locale.US, "%.4f, %.4f", point.lat, point.lng)
+                    FacilityCopy.YOUR_LOCATION to "${formatDecimal(point.lat, 4)}, ${formatDecimal(point.lng, 4)}"
                 status == LocateStatus.ERROR -> FacilityCopy.CITY_CENTER to null
                 else -> FacilityCopy.LOCATING to null
             }
@@ -508,19 +504,4 @@ private fun round4(value: Double) = Math.round(value * 10_000) / 10_000.0
         if (icon != null) { Icon(icon, null, Modifier.size(18.dp), tint = color); Spacer(Modifier.width(8.dp)) }
         Text(text, color = color, fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = scaledSp(16f), lineHeight = scaledSp(24f))
     }
-}
-
-// ---- Intents ----
-
-private fun dial(context: Context, number: String): Boolean =
-    EmergencyActions.launch(context, Intent(Intent.ACTION_DIAL, ("tel:" + Uri.encode(number)).toUri()))
-
-/** Turn-by-turn navigation by motorbike in Google Maps, else any map app, else Google Maps on the web. */
-private fun openDirections(context: Context, facility: Facility): Boolean {
-    val destination = "${facility.latitude},${facility.longitude}"
-    return EmergencyActions.launch(context, Intent(Intent.ACTION_VIEW, "google.navigation:q=$destination&mode=l".toUri())
-            .setPackage("com.google.android.apps.maps")) ||
-        EmergencyActions.launch(context, Intent(Intent.ACTION_VIEW, "geo:$destination?q=$destination(${Uri.encode(facility.name)})".toUri())) ||
-        EmergencyActions.launch(context, Intent(Intent.ACTION_VIEW,
-            "https://www.google.com/maps/dir/?api=1&destination=$destination&travelmode=two-wheeler".toUri()))
 }

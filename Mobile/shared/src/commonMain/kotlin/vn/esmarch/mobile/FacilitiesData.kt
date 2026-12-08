@@ -1,15 +1,27 @@
 package vn.esmarch.mobile
 
-import android.content.Context
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
-import org.json.JSONArray
-import org.json.JSONObject
-import vn.esmarch.platform.EmergencyActions
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.Locale
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import org.jetbrains.compose.resources.ExperimentalResourceApi
+import vn.esmarch.shared.Endpoint
+import vn.esmarch.shared.boolean
+import vn.esmarch.shared.double
+import vn.esmarch.shared.formatDecimal
+import vn.esmarch.shared.httpClient
+import vn.esmarch.shared.resources.Res
+import vn.esmarch.shared.string
+import vn.esmarch.shared.toRadians
+import kotlin.concurrent.Volatile
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.min
@@ -19,7 +31,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 // Data layer of the nearby facilities screen: GET /api/facilities/nearby (BackEnd/app/modules/facilities),
-// with the bundled seed list (assets/facilities.json) as the offline fallback.
+// with the bundled seed list (compose resources files/facilities.json) as the offline fallback.
 
 data class GeoPoint(val lat: Double, val lng: Double)
 
@@ -63,13 +75,13 @@ fun formatPhone(raw: String): String {
 /** "850 m" or "1.2 km" (formatDistance in content/facilities.ts); blank for missing or invalid values. */
 fun formatDistance(meters: Double?): String {
     if (meters == null || !meters.isFinite() || meters < 0) return ""
-    return if (meters < 1000) "${meters.roundToLong()} m" else String.format(Locale.US, "%.1f km", meters / 1000)
+    return if (meters < 1000) "${meters.roundToLong()} m" else formatDecimal(meters / 1000, 1) + " km"
 }
 
 /** Great-circle distance in metres, same formula and radius as the backend (app/common/checks.py). */
 fun haversineMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-    val a = sin(Math.toRadians(lat2 - lat1) / 2).let { it * it } +
-        cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(Math.toRadians(lng2 - lng1) / 2).let { it * it }
+    val a = sin(toRadians(lat2 - lat1) / 2).let { it * it } +
+        cos(toRadians(lat1)) * cos(toRadians(lat2)) * sin(toRadians(lng2 - lng1) / 2).let { it * it }
     return 6_371_008.8 * 2 * asin(sqrt(min(1.0, max(0.0, a))))
 }
 
@@ -88,60 +100,64 @@ internal fun apiErrorMessage(status: Int): String = when (status) {
 
 private class ApiStatusException(val status: Int) : Exception()
 
-private fun parseFacility(json: JSONObject): Facility {
-    val phones = json.optJSONArray("phones") ?: JSONArray()
+private class MissingField(name: String) : Exception("Missing $name")
+
+private fun JsonObject.required(key: String): String = string(key) ?: throw MissingField(key)
+
+private fun parseFacility(json: JsonObject): Facility {
+    val phones = json["phones"] as? JsonArray ?: JsonArray(emptyList())
     return Facility(
-        id = json.getString("id"),
-        name = json.getString("name"),
-        type = json.optString("type"),
-        address = json.optString("address"),
-        district = json.optString("district"),
-        latitude = json.getDouble("latitude"),
-        longitude = json.getDouble("longitude"),
-        hasEmergency = json.optBoolean("hasEmergency"),
-        phones = (0 until phones.length()).map { index ->
-            val phone = phones.getJSONObject(index)
-            FacilityPhone(phone.optString("label"), phone.getString("number"), phone.optBoolean("is24h"))
+        id = json.required("id"),
+        name = json.required("name"),
+        type = json.string("type").orEmpty(),
+        address = json.string("address").orEmpty(),
+        district = json.string("district").orEmpty(),
+        latitude = json.double("latitude") ?: throw MissingField("latitude"),
+        longitude = json.double("longitude") ?: throw MissingField("longitude"),
+        hasEmergency = json.boolean("hasEmergency") ?: false,
+        phones = phones.map { element ->
+            val phone = element as JsonObject
+            FacilityPhone(phone.string("label").orEmpty(), phone.required("number"), phone.boolean("is24h") ?: false)
         },
-        distanceMeters = if (json.has("distanceMeters")) json.getDouble("distanceMeters").roundToLong() else null,
-        distanceMethod = json.optString("distanceMethod").ifBlank { null },
+        distanceMeters = json.double("distanceMeters")?.roundToLong(),
+        distanceMethod = json.string("distanceMethod")?.ifBlank { null },
     )
 }
 
-private fun parseFacilities(text: String): List<Facility> {
-    val array = JSONArray(text)
-    return (0 until array.length()).map { parseFacility(array.getJSONObject(it)) }
-}
+/** Parses a JSON array of facilities (the backend response or the bundled seed list). */
+internal fun parseFacilities(text: String): List<Facility> =
+    (Json.parseToJsonElement(text) as JsonArray).map { parseFacility(it as JsonObject) }
 
 object FacilitiesRepository {
     @Volatile private var bundled: List<Facility>? = null
 
-    /** The seed list shipped in assets/facilities.json (BackEnd/data/seeds/facilities.json), parsed once. */
-    private fun bundled(context: Context): List<Facility> = bundled ?: context.assets.open("facilities.json")
-        .bufferedReader(Charsets.UTF_8).use { parseFacilities(it.readText()) }.also { bundled = it }
+    /** The seed list shipped in compose resources files/facilities.json (BackEnd/data/seeds/facilities.json), parsed once. */
+    @OptIn(ExperimentalResourceApi::class)
+    private suspend fun bundled(): List<Facility> = bundled
+        ?: parseFacilities(Res.readBytes("files/facilities.json").decodeToString()).also { bundled = it }
 
-    private fun fetch(endpoint: String, point: GeoPoint): List<Facility> {
+    private suspend fun fetch(endpoint: String, point: GeoPoint): List<Facility> {
         // ~11 m precision like the web hook: no exact position leaves the device
-        val query = String.format(Locale.US, "lat=%.4f&lng=%.4f&limit=%d", point.lat, point.lng, FACILITY_LIMIT)
-        val connection = URL(endpoint.trim().trimEnd('/') + "/api/facilities/nearby?" + query).openConnection() as HttpURLConnection
-        try {
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 8_000; connection.readTimeout = 8_000
-            connection.useCaches = false
-            connection.setRequestProperty("Accept", "application/json")
-            val status = connection.responseCode
-            if (status !in 200..299) throw ApiStatusException(status)
-            return parseFacilities(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-        } finally { connection.disconnect() }
+        val query = "lat=${formatDecimal(point.lat, 4)}&lng=${formatDecimal(point.lng, 4)}&limit=$FACILITY_LIMIT"
+        val response = httpClient.get(endpoint.trim().trimEnd('/') + "/api/facilities/nearby?" + query) {
+            timeout { connectTimeoutMillis = 8_000; socketTimeoutMillis = 8_000 }
+            header("Accept", "application/json")
+        }
+        val status = response.status.value
+        if (status !in 200..299) throw ApiStatusException(status)
+        return parseFacilities(response.bodyAsText())
     }
 
     /**
      * Nearest facilities to [point]: from the backend when [endpoint] is a valid HTTPS base URL, otherwise (or when the
      * request fails) from the bundled list, flagged as offline and carrying the web error message on failure.
      */
-    suspend fun nearby(context: Context, endpoint: String, point: GeoPoint): FacilitiesResult = withContext(Dispatchers.IO) {
-        val offline = { error: String? -> FacilitiesResult(runCatching { nearestFacilities(bundled(context), point) }.getOrDefault(emptyList()), true, error) }
-        if (endpoint.isBlank() || !EmergencyActions.validEndpoint(endpoint)) return@withContext offline(null)
+    suspend fun nearby(endpoint: String, point: GeoPoint): FacilitiesResult = withContext(Dispatchers.IO) {
+        suspend fun offline(error: String?): FacilitiesResult {
+            val list = try { nearestFacilities(bundled(), point) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { emptyList() }
+            return FacilitiesResult(list, true, error)
+        }
+        if (endpoint.isBlank() || !Endpoint.valid(endpoint)) return@withContext offline(null)
         try {
             FacilitiesResult(fetch(endpoint, point), false)
         } catch (error: Exception) {

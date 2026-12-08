@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -37,6 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import org.jetbrains.compose.resources.painterResource
+import vn.esmarch.shared.resources.Res
+import vn.esmarch.shared.resources.logo_mark
 
 /** Route names; the web paths under /app/ where the web has the page. */
 object Routes {
@@ -101,7 +103,7 @@ object NavLabels {
 /** Logo mark and the "SOS NOW" wordmark. */
 @Composable fun BrandLogo(modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Image(painterResource(R.drawable.logo_mark), null, Modifier.height(30.dp), contentScale = ContentScale.FillHeight)
+        Image(painterResource(Res.drawable.logo_mark), null, Modifier.height(30.dp), contentScale = ContentScale.FillHeight)
         Spacer(Modifier.width(8.dp))
         Text("SOS NOW", Modifier.offset(y = (-1).dp), color = Ink, fontFamily = Inter, fontWeight = FontWeight.ExtraBold,
             fontSize = 18.sp, lineHeight = 18.sp, letterSpacing = (-0.02).em)

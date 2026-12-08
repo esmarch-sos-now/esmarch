@@ -2,8 +2,7 @@ package vn.esmarch.mobile
 
 import vn.esmarch.core.FirstAid
 import vn.esmarch.core.Scenario
-import java.text.Normalizer
-import java.util.Locale
+import vn.esmarch.core.VietnameseText
 
 /** What the on-device assistant answers to one thing the user said or typed. */
 data class AssistantReply(val kind: Kind, val text: String, val scenarios: List<Scenario>) {
@@ -25,7 +24,7 @@ object LocalAssistant {
     /** URGENT_WORDS of situation-screen.tsx (the unaccented forms are covered by the diacritic-free fallback). */
     private val urgentWords = listOf("bất tỉnh", "ngất", "ngừng thở", "không thở")
 
-    private fun lower(text: String) = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFC)
+    private fun lower(text: String) = VietnameseText.lowerNfc(text)
 
     /** True when [word] occurs in [text] as whole words; accented text is compared with its accents so "học" is not "hóc". */
     internal fun contains(text: String, word: String): Boolean {
@@ -33,7 +32,7 @@ object LocalAssistant {
         val plain = FirstAid.normalize(text)
         val haystack = if (raw == plain) plain else raw
         val needle = if (raw == plain) FirstAid.normalize(word) else lower(word)
-        return Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(needle) + "(?![\\p{L}\\p{N}])").containsMatchIn(haystack)
+        return VietnameseText.containsWholeWord(haystack, needle)
     }
 
     fun isUrgent(text: String): Boolean = urgentWords.any { contains(text, it) }
