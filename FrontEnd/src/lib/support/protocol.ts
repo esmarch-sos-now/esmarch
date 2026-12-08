@@ -115,34 +115,31 @@ export async function uploadSupportVideo(request: CreatedRequest, video: File): 
   return (await fetch(`${base}/video/complete`, { method: "POST", credentials: "omit", headers: auth })).ok;
 }
 
-/** The requester's current view of the request (404 = gone). */
+/** The requester's current view of the request. `null` only when the request is gone (404/410); any other failure
+ * (network, 5xx, 429, ...) throws so the caller keeps the request and polls again. */
 export async function fetchRequesterState(request: CreatedRequest): Promise<RequesterState | null> {
   const response = await fetch(`${API_BASE}/api/support-requests/${request.id}`, {
     credentials: "omit",
     cache: "no-store",
     headers: { Authorization: `Bearer ${request.requesterToken}`, Accept: "application/json" },
   });
-  return response.ok ? ((await response.json()) as RequesterState) : null;
+  if (response.ok) return (await response.json()) as RequesterState;
+  if (response.status === 404 || response.status === 410) return null;
+  throw new Error(`Support request poll failed: ${response.status}`);
 }
 
-export async function cancelSupportRequest(request: CreatedRequest): Promise<void> {
-  await fetch(`${API_BASE}/api/support-requests/${request.id}`, {
-    method: "DELETE",
-    credentials: "omit",
-    headers: { Authorization: `Bearer ${request.requesterToken}` },
-  }).catch(() => undefined);
-}
-
-/** Scene photos: for invited responders while the request is open, then for the accepting one only. The proxy signs
- * the request with the account. */
-export const photoUrl = (requestId: string, index: number) => `${API_BASE}/api/support/me/requests/${requestId}/photos/${index}`;
-
-/** Where to play the scene video from: a short-lived Storage link, or (local dev) the backend stream. Same rule as photos. */
-export async function videoSource(authFetch: (path: string) => Promise<Response>, requestId: string): Promise<string | null> {
-  const response = await authFetch(`/api/support/me/requests/${requestId}/video-url`);
-  if (!response.ok) return null;
-  const { url } = (await response.json()) as { url: string | null };
-  return url ?? `${API_BASE}/api/support/me/requests/${requestId}/video`;
+/** Cancels the request. `true` when the server confirmed it (or the request is already gone), `false` otherwise. */
+export async function cancelSupportRequest(request: CreatedRequest): Promise<boolean> {
+  try {
+    const response = await fetch(`${API_BASE}/api/support-requests/${request.id}`, {
+      method: "DELETE",
+      credentials: "omit",
+      headers: { Authorization: `Bearer ${request.requesterToken}` },
+    });
+    return response.ok || response.status === 404 || response.status === 410;
+  } catch {
+    return false;
+  }
 }
 
 /** Shrink a camera photo before upload (longest side 1280 px, JPEG): faster on mobile data, well under the 4 MB cap. */
