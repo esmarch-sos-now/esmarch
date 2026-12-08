@@ -21,28 +21,34 @@ const SHIFT = [0, 1.07, 2]
 
 const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-// Khoảng cách vòng tròn từ thẻ `index` tới thẻ đang chọn, trong khoảng [-n/2, n/2]
-function offsetOf(index: number, active: number, total: number) {
-  let offset = (index - active + total) % total
-  if (offset > total / 2) offset -= total
-  return offset
+// Place card `index` on the ring for an unbounded carousel position `position`.
+// `offset` is its slot relative to the centre card, in [-floor(n/2), ceil(n/2) - 1];
+// `lap` counts how many times it has wrapped around, so a wrap can remount the card.
+function placeOf(index: number, position: number, total: number) {
+  const raw = index - position
+  const lap = Math.floor((raw + Math.floor(total / 2)) / total)
+  return { offset: raw - lap * total, lap }
 }
 
 export default function Team({ id }: { id: string }) {
   const { label, title, subtitle, members } = team
-  const [active, setActive] = useState(0)
+  // Unbounded so every step moves each card by exactly one slot
+  const [position, setPosition] = useState(0)
   const [paused, setPaused] = useState(false)
   const [ref, inView] = useInView<HTMLDivElement>()
   const swipeStart = useRef<number | null>(null)
   const total = members.length
-  const go = useCallback((step: number) => setActive((current) => (current + step + total) % total), [total])
+  const active = ((position % total) + total) % total
+  const go = useCallback((step: number) => setPosition((current) => current + step), [])
+  // Jump to a card along the shortest way round the ring
+  const select = (index: number) => setPosition((current) => current + placeOf(index, current, total).offset)
 
   // Tự chuyển thẻ, dừng khi rê chuột/focus vào hoặc khi người dùng giảm chuyển động
   useEffect(() => {
     if (!inView || paused || prefersReducedMotion()) return
     const timer = setTimeout(() => go(1), AUTOPLAY_MS)
     return () => clearTimeout(timer)
-  }, [active, inView, paused, go])
+  }, [position, inView, paused, go])
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'ArrowLeft') go(-1)
@@ -97,22 +103,24 @@ export default function Team({ id }: { id: string }) {
         onPointerUp={onPointerUp}
       >
         {members.map((member, index) => {
-          const offset = offsetOf(index, active, total)
+          const { offset, lap } = placeOf(index, position, total)
           const distance = Math.abs(offset)
           const hidden = distance > 2
           return (
+            // A new key on each lap remounts a wrapping card at the far end, where it fades in instead of sweeping across the stage
             <article
-              key={member.id}
+              key={`${member.id}:${lap}`}
               className={cn(
                 'absolute top-5 left-1/2 ml-[calc(var(--card-w)/-2)] aspect-[360/510] w-(--card-w) cursor-pointer overflow-hidden rounded-[22px] shadow-[0_20px_40px_-16px_rgba(20,30,80,.35)] max-md:rounded-[18px]',
                 '[transform:translateX(calc(var(--card-w)*var(--shift)))_rotateY(var(--tilt))_scale(var(--scale))] transition-[transform,opacity] duration-600 ease-[cubic-bezier(.22,.8,.3,1)] motion-reduce:transition-none',
                 // Lớp phủ tối mờ cho thẻ ở xa
                 "after:pointer-events-none after:absolute after:inset-0 after:bg-[rgba(17,17,17,var(--fade))] after:transition-[background] after:duration-600 after:content-[''] motion-reduce:after:transition-none",
                 offset === 0 && 'cursor-default',
+                hidden ? 'pointer-events-none opacity-0' : 'starting:opacity-0',
               )}
-              style={{ '--shift': Math.sign(offset) * SHIFT[Math.min(distance, 2)], '--tilt': `${-Math.sign(offset) * 26}deg`, '--scale': 1 - distance * 0.12, '--fade': distance * 0.32, zIndex: 10 - distance, opacity: hidden ? 0 : 1, pointerEvents: hidden ? 'none' : undefined } as React.CSSProperties}
+              style={{ '--shift': Math.sign(offset) * SHIFT[Math.min(distance, 2)], '--tilt': `${-Math.sign(offset) * 26}deg`, '--scale': 1 - distance * 0.12, '--fade': distance * 0.32, zIndex: 10 - distance } as React.CSSProperties}
               aria-hidden={offset !== 0}
-              onClick={() => offset !== 0 && setActive(index)}
+              onClick={() => offset !== 0 && select(index)}
             >
               <img src={photos[member.id]} alt={`${member.name}, ${member.role}`} width="360" height="510" draggable="false" className="block size-full object-cover" />
               {/* Ô kính mờ ở chân thẻ */}
@@ -136,7 +144,7 @@ export default function Team({ id }: { id: string }) {
             aria-selected={index === active}
             aria-label={member.name}
             className={cn('h-2.5 cursor-pointer rounded-full transition-[width,background] duration-300', index === active ? 'w-7 bg-white' : 'w-2.5 bg-white/25')}
-            onClick={() => setActive(index)}
+            onClick={() => select(index)}
           />
         ))}
       </div>
