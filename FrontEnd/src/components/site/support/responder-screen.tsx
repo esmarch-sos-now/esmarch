@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import useSWR from "swr";
-import { Bike, BookOpenCheck, Car, CheckCircle2, HandHeart, ImageIcon, MapPin, PartyPopper, Phone, Power, Volume2, X } from "lucide-react";
+import { Bike, BookOpenCheck, Car, CheckCircle2, HandHeart, ImageIcon, ImageOff, Loader2, MapPin, PartyPopper, Phone, Power, Volume2, X } from "lucide-react";
 import { CompletedCourseChips } from "@/components/site/courses/completed-courses";
 import AppNav from "@/components/site/app-nav";
 import { Page } from "@/components/site/primitives";
@@ -11,8 +10,10 @@ import IncomingCallOverlay from "@/components/site/support/incoming-call-overlay
 import { previewScenePhotos } from "@/components/site/support/incoming-call-preview-photos";
 import PointMap from "@/components/site/support/point-map";
 import SupporterOnboarding, { SupporterIntroSignedOut } from "@/components/site/support/supporter-onboarding";
+import { scenePhotoPaths, useAuthedObjectUrls, useSceneVideo, type SceneMedia } from "@/components/site/support/use-scene-media";
 import { Button } from "@/components/ui/button";
 import { courseCopy, onboardingCopy, supportCopy } from "@/content/app";
+import { responderMessages } from "@/content/support-messages";
 import { formatDistance, formatPhone } from "@/content/facilities";
 import { useAuthFetch, useSession } from "@/hooks/use-auth";
 import { useSupporterProfile } from "@/hooks/use-supporter";
@@ -21,7 +22,7 @@ import { useSupportChannel, type ChannelStatus } from "@/hooks/useSupportChannel
 import { formatDuration, useDirections, type Vehicle } from "@/lib/directions";
 import { notifyInBackground, ring, unlockAlarm } from "@/lib/support/alarm";
 import { DEMO_SUPPORTER_OFFSET_METERS, offsetNorth } from "@/lib/support/demo-offset";
-import { distanceBeforeAccepting, photoUrl, videoSource, type ResponderRequest } from "@/lib/support/protocol";
+import { distanceBeforeAccepting, type ResponderRequest } from "@/lib/support/protocol";
 import { COURSES_PATH } from "@/lib/auth/paths";
 import { cn } from "@/lib/utils";
 
@@ -32,11 +33,23 @@ const RING_EVERY_MS = 4000; // the bell repeats until the request is accepted, d
 
 const rounded = (value: number | undefined, digits: number) => (value === undefined ? "" : value.toFixed(digits));
 
+const JSON_HEADERS = { "Content-Type": "application/json" };
+const NO_PATHS: readonly string[] = [];
+const PREVIEW_PHOTOS: SceneMedia[] = previewScenePhotos.map((url) => ({ status: "ready", url }));
+
+/** The backend's Problem Details `detail` (English, for matching only; never shown). */
+const readDetail = (response: Response) =>
+  response.json().then(
+    (body: { detail?: unknown }) => (typeof body?.detail === "string" ? body.detail : ""),
+    () => "",
+  );
+
 // Người hỗ trợ (đã xác minh): bật "Sẵn sàng" mà không cần GPS. Yêu cầu tới qua Supabase Realtime như một cuộc gọi đến
 // (chuông, màn hình toàn trang với khu vực, mô tả, ảnh, video). GPS chỉ bắt đầu sau khi nhận yêu cầu; phiên hỗ trợ
 // hiển thị vị trí chính xác, số điện thoại, ảnh, video và dẫn đường; xong bấm Hoàn thành.
 export default function ResponderScreen() {
   const c = supportCopy.responder;
+  const m = responderMessages;
   const { user, status: sessionStatus } = useSession();
   const authFetch = useAuthFetch();
   const profile = useSupporterProfile();
@@ -58,7 +71,7 @@ export default function ResponderScreen() {
     if (!justVerified || welcomed.current) return;
     welcomed.current = true;
     queueMicrotask(() => setWelcome(true));
-    void authFetch("/api/support/me/welcome", { method: "POST" });
+    authFetch("/api/support/me/welcome", { method: "POST" }).catch(() => undefined);
   }, [justVerified, authFetch]);
   // GPS runs while ready (requests go to the nearest supporters first, and show them the distance) and while helping
   // (it moves us on the requester's map). Switching "Sẵn sàng" on is the consent; off stops it and the server drops it.
@@ -128,28 +141,69 @@ export default function ResponderScreen() {
     return () => clearInterval(timer);
   }, [wantAvailable, activeId]);
 
+  // A failed switch rolls `wantAvailable` back; `skipNextSend` keeps that rollback from being sent to the server
+  // (it only restores what the server already has). Only the newest availability call decides the state (`sendSeq`).
+  // `confirmed`: the server took "available" since it was switched on, so a later failed keep-alive retries on the next
+  // tick instead of switching readiness off.
   const lastSent = useRef("");
+  const sendSeq = useRef(0);
+  const skipNextSend = useRef(false);
+  const confirmed = useRef(false);
   useEffect(() => {
     if (!enrolled) return;
+    if (skipNextSend.current) {
+      skipNextSend.current = false;
+      lastSent.current = wantAvailable ? "available" : activeId ? "location" : "off";
+      return;
+    }
     const point = lat && lng ? { latitude: Number(lat), longitude: Number(lng) } : null;
+    const putAvailability = (body: object) =>
+      authFetch("/api/support/me/availability", { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(body) }).then(
+        (response) => response.ok,
+        () => false,
+      );
     if (activeId && point) {
-      void authFetch("/api/support/me/location", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(point) });
+      // Best effort: the next GPS step or keep-alive sends it again.
+      authFetch("/api/support/me/location", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(point) }).catch(() => undefined);
     } else if (wantAvailable) {
-      void authFetch("/api/support/me/availability", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(point ? { available: true, ...point, consentToLocationUse: true } : { available: true }),
-      }).then((r) => r.ok && setAvailable(true));
+      const seq = ++sendSeq.current;
+      void putAvailability(point ? { available: true, ...point, consentToLocationUse: true } : { available: true }).then((ok) => {
+        if (seq !== sendSeq.current) return;
+        if (ok) {
+          confirmed.current = true;
+          setAvailable(true);
+        } else if (confirmed.current) {
+          setAvailable(false);
+          setNotice(m.availabilityLost);
+        } else {
+          skipNextSend.current = true;
+          setWantAvailable(false);
+          setNotice(m.availabilityOnFailed);
+        }
+      });
     } else if (lastSent.current === "available") {
-      void authFetch("/api/support/me/availability", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ available: false }) });
-      setAvailable(false);
+      const seq = ++sendSeq.current;
+      void putAvailability({ available: false }).then((ok) => {
+        if (seq !== sendSeq.current) return;
+        if (ok) {
+          setAvailable(false);
+        } else {
+          // The server still has us as ready: say so instead of showing "off".
+          skipNextSend.current = true;
+          setWantAvailable(true);
+          setNotice(m.availabilityOffFailed);
+        }
+      });
     }
     lastSent.current = wantAvailable ? "available" : activeId ? "location" : "off";
-  }, [enrolled, wantAvailable, activeId, lat, lng, tick, authFetch]);
+  }, [enrolled, wantAvailable, activeId, lat, lng, tick, authFetch, m]);
 
   const toggle = async () => {
     // Must run synchronously inside the tap: phones only let a page play sound after a user gesture
-    if (!wantAvailable) unlockAlarm();
+    if (!wantAvailable) {
+      unlockAlarm();
+      confirmed.current = false;
+    }
     setWantAvailable((value) => !value);
     setNotice("");
     if (!wantAvailable && "Notification" in window && Notification.permission === "default") {
@@ -167,41 +221,87 @@ export default function ResponderScreen() {
     return () => clearInterval(timer);
   }, [ringing, newest]);
 
+  // One accept at a time: a double tap (or the list and the overlay together) must not send two.
+  const [accepting, setAccepting] = useState<string | null>(null);
+  const acceptBusy = useRef(false);
   const accept = async (offer: ResponderRequest) => {
+    if (acceptBusy.current) return;
+    acceptBusy.current = true;
+    setAccepting(offer.id);
     setNotice("");
-    const response = await authFetch(`/api/support/me/requests/${offer.id}/accept`, { method: "POST" });
-    if (response.ok) {
-      removeOffer(offer.id);
-      setActive((await response.json()) as ResponderRequest);
-    } else {
-      removeOffer(offer.id);
-      setNotice(c.taken);
+    try {
+      const response = await authFetch(`/api/support/me/requests/${offer.id}/accept`, { method: "POST" });
+      if (response.ok) {
+        removeOffer(offer.id);
+        setActive((await response.json()) as ResponderRequest);
+        return;
+      }
+      const detail = await readDetail(response);
+      if (response.status === 409 && /eligible/i.test(detail)) {
+        // Readiness lapsed (or the request needs another skill): the offer stays, so it can be taken after "Sẵn sàng".
+        setNotice(m.acceptNotEligible);
+      } else if (response.status === 409) {
+        removeOffer(offer.id);
+        setNotice(c.taken);
+      } else if (response.status === 404) {
+        removeOffer(offer.id);
+        setNotice(c.expired);
+      } else if (response.status === 403) {
+        removeOffer(offer.id);
+        setNotice(m.acceptNotInvited);
+      } else {
+        setNotice(m.acceptFailed);
+      }
+    } catch {
+      setNotice(m.acceptFailed);
+    } finally {
+      acceptBusy.current = false;
+      setAccepting(null);
     }
   };
 
   const decline = (offer: ResponderRequest) => {
     removeOffer(offer.id);
-    void authFetch(`/api/support/me/requests/${offer.id}/decline`, { method: "POST" });
+    authFetch(`/api/support/me/requests/${offer.id}/decline`, { method: "POST" }).catch(() => undefined);
   };
 
+  const [completing, setCompleting] = useState(false);
+  const completeBusy = useRef(false);
   const complete = async () => {
-    if (!active) return;
-    await authFetch(`/api/support/me/requests/${active.id}/complete`, { method: "POST" });
-    setActive(null);
-    setNotice(c.completed);
+    if (!active || completeBusy.current) return;
+    completeBusy.current = true;
+    setCompleting(true);
+    setNotice("");
+    try {
+      const response = await authFetch(`/api/support/me/requests/${active.id}/complete`, { method: "POST" });
+      if (response.ok) {
+        setActive(null);
+        setNotice(c.completed);
+      } else if (response.status === 403 || response.status === 404 || response.status === 409) {
+        // No longer ours to complete (cancelled, expired or already done): let the server's list decide what to show.
+        setNotice(m.completeGone);
+        await refresh().catch(() => undefined);
+      } else {
+        setNotice(m.completeFailed);
+      }
+    } catch {
+      setNotice(m.completeFailed);
+    } finally {
+      completeBusy.current = false;
+      setCompleting(false);
+    }
   };
 
-  // The ringing offer's video: a short-lived Storage link (or the backend stream in local dev).
+  // The ringing offer's photos and video, fetched with the account's token (see use-scene-media).
   const ringingOffer = ringing ? offers[0] : null;
-  // The fetcher takes the id from the SWR key: a `ringingOffer!` here lets the React Compiler read
-  // ringingOffer.hasVideo without the null check, which crashed the page whenever nothing was ringing.
-  const ringingVideo = useSWR(ringingOffer?.hasVideo ? ["support-video", ringingOffer.id] : null, ([, id]: [string, string]) =>
-    videoSource(authFetch, id),
-  );
+  const ringingPhotos = useAuthedObjectUrls(ringingOffer ? scenePhotoPaths(ringingOffer.id, ringingOffer.photoCount) : NO_PATHS);
+  const ringingVideo = useSceneVideo(ringingOffer?.hasVideo ? ringingOffer.id : null);
 
   // Design preview of the incoming-call screen: /app/san-sang-ho-tro?preview=call (no real request is involved).
+  // Development only: in production anyone could open a fake emergency call with this link.
   const [previewOffer, setPreviewOffer] = useState<ResponderRequest | null>(null);
   useEffect(() => {
+    if (process.env.NODE_ENV === "production") return;
     if (new URLSearchParams(window.location.search).get("preview") !== "call") return;
     queueMicrotask(() =>
       setPreviewOffer({
@@ -298,7 +398,7 @@ export default function ResponderScreen() {
             )}
 
             {active ? (
-              <ActiveRequest request={active} me={position} onComplete={complete} />
+              <ActiveRequest key={active.id} request={active} me={position} completing={completing} onComplete={() => void complete()} />
             ) : (
               <section className="mt-6" aria-live="assertive">
                 <h2 className="text-lg font-bold text-ink">{c.incoming}</h2>
@@ -317,7 +417,10 @@ export default function ResponderScreen() {
                         {offer.description && <p className="mt-2 text-[15px] leading-snug text-ink">{offer.description}</p>}
                         <div className="mt-3.5 grid grid-cols-2 gap-2.5">
                           <Button variant="outline" onClick={() => decline(offer)} className="h-11 rounded-full">{c.decline}</Button>
-                          <Button onClick={() => void accept(offer)} className="h-11 rounded-full font-bold [&_svg]:size-4.5"><HandHeart aria-hidden="true" /> {c.accept}</Button>
+                          <Button onClick={() => void accept(offer)} disabled={accepting !== null} className="h-11 rounded-full font-bold [&_svg]:size-4.5">
+                            {accepting === offer.id ? <Loader2 aria-hidden="true" className="animate-spin" /> : <HandHeart aria-hidden="true" />}{" "}
+                            {accepting === offer.id ? m.accepting : c.accept}
+                          </Button>
                         </div>
                       </li>
                     ))}
@@ -329,15 +432,16 @@ export default function ResponderScreen() {
         )}
       </main>
       {previewOffer ? (
-        <IncomingCallOverlay offer={previewOffer} photos={previewScenePhotos} onAccept={closePreview} onDecline={closePreview} />
+        <IncomingCallOverlay offer={previewOffer} photos={PREVIEW_PHOTOS} onAccept={closePreview} onDecline={closePreview} />
       ) : (
         ringingOffer && (
           <IncomingCallOverlay
             offer={ringingOffer}
-            photos={Array.from({ length: ringingOffer.photoCount }, (_, index) => photoUrl(ringingOffer.id, index))}
-            video={ringingVideo.data ?? undefined}
+            photos={ringingPhotos}
+            video={ringingVideo?.status === "ready" ? ringingVideo.url : undefined}
             others={offers.length - 1}
             error={notice}
+            accepting={accepting === ringingOffer.id}
             onAccept={() => void accept(ringingOffer)}
             onDecline={() => decline(ringingOffer)}
           />
@@ -363,21 +467,31 @@ const vehicles: { id: Vehicle; label: string; icon: typeof Car }[] = [
   { id: "car", label: "Ô tô", icon: Car },
 ];
 
-function ActiveRequest({ request, me, onComplete }: { request: ResponderRequest; me: { lat: number; lng: number } | null; onComplete: () => void }) {
+function ActiveRequest({
+  request,
+  me,
+  completing,
+  onComplete,
+}: {
+  request: ResponderRequest;
+  me: { lat: number; lng: number } | null;
+  completing: boolean;
+  onComplete: () => void;
+}) {
   const c = supportCopy.responder;
+  const m = responderMessages;
   const [vehicle, setVehicle] = useState<Vehicle>("motorbike");
   const [activeRoute, setActiveRoute] = useState(0);
   const target = request.latitude != null && request.longitude != null ? { lat: request.latitude, lng: request.longitude } : null;
-  // Route from where we were when the request was accepted (re-routing on every GPS step would spend Mapbox calls)
-  const [origin] = useState(me);
-  const directions = useDirections(origin ?? me, target, vehicle);
+  // Route from the first position we have once the request is accepted (there may be no GPS fix yet at that moment);
+  // re-routing on every GPS step would spend Mapbox calls. Latched during render, React's "adjust state on change".
+  const [origin, setOrigin] = useState(me);
+  if (origin === null && me !== null) setOrigin(me);
+  const directions = useDirections(origin, target, vehicle);
   const routes = directions.data ?? [];
   const route = routes[Math.min(activeRoute, Math.max(0, routes.length - 1))];
-  const authFetch = useAuthFetch();
-  // Signed links last 5 minutes: fetch a fresh one when the video arrives, not on every refresh of the request.
-  const video = useSWR(request.hasVideo ? ["support-video", request.id] : null, () => videoSource(authFetch, request.id), {
-    revalidateOnFocus: false,
-  });
+  const photos = useAuthedObjectUrls(scenePhotoPaths(request.id, request.photoCount));
+  const video = useSceneVideo(request.hasVideo ? request.id : null);
   return (
     <section className="mt-6 grid gap-4" aria-live="polite">
       <div className="rounded-2xl border-2 border-[#1a73e8] bg-white p-4.5">
@@ -390,18 +504,38 @@ function ActiveRequest({ request, me, onComplete }: { request: ResponderRequest;
               <a href={`tel:${request.contactPhone}`}><Phone aria-hidden="true" /> {c.call} {formatPhone(request.contactPhone)}</a>
             </Button>
           )}
-          <Button variant="outline" onClick={onComplete} className="rounded-full font-semibold [&_svg]:size-4"><CheckCircle2 aria-hidden="true" /> {c.complete}</Button>
+          <Button variant="outline" onClick={onComplete} disabled={completing} className="rounded-full font-semibold [&_svg]:size-4">
+            {completing ? <Loader2 aria-hidden="true" className="animate-spin" /> : <CheckCircle2 aria-hidden="true" />} {completing ? m.completing : c.complete}
+          </Button>
         </div>
-        {request.photoCount > 0 && (
+        {photos.length > 0 && (
           <div className="mt-4 flex flex-wrap gap-2.5">
-            {Array.from({ length: request.photoCount }, (_, index) => (
-              <a key={index} href={photoUrl(request.id, index)} target="_blank" rel="noreferrer" className="block size-24 overflow-hidden rounded-xl border border-line">
-                <img src={photoUrl(request.id, index)} alt={`${c.photo} ${index + 1}`} className="size-full object-cover" />
-              </a>
-            ))}
+            {photos.map((photo, index) =>
+              photo.status === "ready" ? (
+                <a key={index} href={photo.url} target="_blank" rel="noreferrer" className="block size-24 overflow-hidden rounded-xl border border-line">
+                  <img src={photo.url} alt={`${c.photo} ${index + 1}`} className="size-full object-cover" />
+                </a>
+              ) : (
+                <span
+                  key={index}
+                  role="status"
+                  className="grid size-24 place-items-center gap-1 rounded-xl border border-line bg-[#f4f4f5] p-1 text-center text-[11px] leading-tight text-muted-foreground"
+                >
+                  {photo.status === "loading" ? (
+                    <Loader2 aria-label={m.photoLoading} className="size-5 animate-spin motion-reduce:animate-none" />
+                  ) : (
+                    <>
+                      <ImageOff aria-hidden="true" className="size-5" /> {m.photoFailed}
+                    </>
+                  )}
+                </span>
+              ),
+            )}
           </div>
         )}
-        {video.data && <video src={video.data} controls playsInline preload="metadata" className="mt-4 max-h-64 w-full rounded-xl bg-black/5" />}
+        {video?.status === "ready" && <video src={video.url} controls playsInline preload="metadata" className="mt-4 max-h-64 w-full rounded-xl bg-black/5" />}
+        {video?.status === "loading" && <p className="mt-4 text-sm text-muted-foreground">{m.videoLoading}</p>}
+        {video?.status === "failed" && <p className="mt-4 text-sm text-muted-foreground">{m.videoFailed}</p>}
       </div>
 
       <div className="rounded-2xl border border-[#d2e3fc] bg-[#f6f9fe] p-3">

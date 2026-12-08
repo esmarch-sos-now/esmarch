@@ -6,6 +6,7 @@ import { ArrowRight, BookOpenCheck, CheckCircle2, Clock3, Loader2, LogIn, PauseC
 import { CompletedCourseChips } from "@/components/site/courses/completed-courses";
 import { Button } from "@/components/ui/button";
 import { courseCopy, formatCourseDate, onboardingCopy } from "@/content/app";
+import { onboardingMessages } from "@/content/support-messages";
 import { COURSES_PATH } from "@/lib/auth/paths";
 import { formatPhone } from "@/content/facilities";
 import { useAuthFetch } from "@/hooks/use-auth";
@@ -13,6 +14,28 @@ import type { SupporterProfile } from "@/hooks/use-supporter";
 import { cn } from "@/lib/utils";
 
 type StepState = "done" | "current" | "next";
+
+// The backend's Vietnamese application errors (BackEnd/app/modules/support/service.py `apply`, `_email`): only these are
+// shown as sent. Anything else (English, validation lists, proxy errors) gets a message chosen by status code.
+const KNOWN_DETAILS = new Set([
+  "Tài khoản người hỗ trợ đang bị tạm khoá.",
+  "Bạn đã là người hỗ trợ.",
+  "Hãy hoàn thành các khoá học trước khi đăng ký.",
+  "Tài khoản chưa có số điện thoại đã xác minh.",
+  "Hãy xác nhận cam kết của người hỗ trợ.",
+  "Email chưa đúng.",
+]);
+
+function applicationError(status: number, detail: unknown): string {
+  if (typeof detail === "string" && KNOWN_DETAILS.has(detail.trim())) return detail.trim();
+  const m = onboardingMessages;
+  if (status === 400 || status === 422) return m.invalid;
+  if (status === 401) return m.signedOut;
+  if (status === 403) return m.suspended;
+  if (status === 409) return m.conflict;
+  if (status === 429 || status >= 500) return m.busy;
+  return onboardingCopy.failed;
+}
 
 /** What becoming a supporter takes, shown before anything else (also to signed-out visitors). */
 export function SupporterIntro({ action }: { action: React.ReactNode }) {
@@ -233,8 +256,8 @@ function ApplyStep({
         body: JSON.stringify({ displayName: name.trim() || null, email: email.trim(), commitment: true }),
       });
       if (response.ok) return onApplied((await response.json()) as SupporterProfile);
-      const detail = await response.json().then((body: { detail?: unknown }) => String(body?.detail ?? ""), () => "");
-      setError(detail || c.failed);
+      const detail = await response.json().then((body: { detail?: unknown }) => body?.detail, () => undefined);
+      setError(applicationError(response.status, detail));
     } catch {
       setError(c.failed);
     } finally {
