@@ -2,8 +2,8 @@
 
 Each lesson is one real video from the first-aid playlist of Bệnh viện Hoàn Mỹ Đà Nẵng, embedded from YouTube
 unchanged and credited (see the SOURCE_* constants), followed by short key points written by the ESMARCH team and a
-quiz generated per attempt from the first-aid spreadsheet (`question_bank.py`, `quiz.py`): `bank_topics` lists the
-rows ("STT") of the sheet a lesson's questions are drawn from. Content is code-reviewed and versioned with the app.
+quiz generated per attempt from the lesson's video question pool (`video_questions.py`, `quiz.py`, keyed by lesson
+id). Content is code-reviewed and versioned with the app.
 Progress lives in Postgres (`course_progress`), one row per user and lesson, keyed by lesson id, so lesson ids must be
 unique across all courses. The courses are closed content: only signed-in users with a verified responder profile can
 read them.
@@ -34,7 +34,6 @@ class Lesson:
     minutes: int
     video: Video
     sections: tuple[Section, ...]  # "ghi nhớ": key points shown under the video
-    bank_topics: tuple[int, ...]  # "STT" of the spreadsheet rows the quiz is generated from
 
 
 @dataclass(frozen=True)
@@ -115,7 +114,6 @@ COURSES: tuple[Course, ...] = (
                         ),
                     ),
                 ),
-                bank_topics=(13, 14, 15, 16),
             ),
             Lesson(
                 id="choking-self",
@@ -149,7 +147,6 @@ COURSES: tuple[Course, ...] = (
                         ),
                     ),
                 ),
-                bank_topics=(13, 15, 16),
             ),
             Lesson(
                 id="infant-milk-aspiration",
@@ -187,7 +184,6 @@ COURSES: tuple[Course, ...] = (
                         ),
                     ),
                 ),
-                bank_topics=(13, 20, 21, 22),
             ),
         ),
     ),
@@ -235,7 +231,6 @@ COURSES: tuple[Course, ...] = (
                         ),
                     ),
                 ),
-                bank_topics=(23, 26, 64),
             ),
             Lesson(
                 id="bleeding-wounds",
@@ -273,7 +268,6 @@ COURSES: tuple[Course, ...] = (
                         ),
                     ),
                 ),
-                bank_topics=(27, 28, 29, 33),
             ),
             Lesson(
                 id="fainting",
@@ -310,7 +304,6 @@ COURSES: tuple[Course, ...] = (
                         ),
                     ),
                 ),
-                bank_topics=(23, 30, 139),
             ),
         ),
     ),
