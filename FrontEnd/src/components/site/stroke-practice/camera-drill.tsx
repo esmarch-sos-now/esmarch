@@ -265,13 +265,26 @@ export default function CameraDrill({ onComplete }: { onComplete?: (result: Dril
     try {
       const video = videoRef.current
       if (!video) throw new Error('missing video')
-      const [stream, loaded] = await Promise.all([openCamera(), loadModels()])
+      // allSettled, not all: when one side fails the other may already hold the camera or the models, which are released
+      // here instead of leaking (the camera light would stay on).
+      const [opened, ready] = await Promise.allSettled([openCamera(), loadModels()])
+      const release = () => {
+        if (opened.status === 'fulfilled') opened.value.getTracks().forEach((track) => track.stop())
+        if (ready.status === 'fulfilled') {
+          ready.value.face.close()
+          ready.value.pose.close()
+        }
+      }
+      if (opened.status === 'rejected' || ready.status === 'rejected') {
+        release()
+        throw opened.status === 'rejected' ? opened.reason : (ready as PromiseRejectedResult).reason
+      }
       if (!alive(id)) {
-        loaded.face.close()
-        loaded.pose.close()
-        stream.getTracks().forEach((track) => track.stop())
+        release()
         return
       }
+      const stream = opened.value
+      const loaded = ready.value
       models = loaded
       video.srcObject = stream
       await video.play()

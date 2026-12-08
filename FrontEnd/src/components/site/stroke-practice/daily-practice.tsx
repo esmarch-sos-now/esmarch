@@ -34,8 +34,11 @@ function signsOf(drill: SavedDrill) {
 export default function DailyPractice({ drill }: { drill: SavedDrill | null }) {
   const { daily } = strokePractice
   const [log, setLog] = useState<DayLog>({})
-  const [ready, setReady] = useState(false)
-  const today = dateKey(new Date())
+  // The page is prerendered: the date (like the saved log) is only known in the browser, after mount. Reading it during
+  // render would make the server and client HTML differ around midnight or across time zones.
+  const [now, setNow] = useState<Date | null>(null)
+  const ready = now !== null
+  const today = now ? dateKey(now) : ''
   const moves = knownMoves(log[today]?.moves ?? [])
   const drillKey = drill ? `${today}:${drill.face}:${drill.arms}:${drill.speech}` : ''
   const [savedDrillKey, setSavedDrillKey] = useState('')
@@ -60,17 +63,22 @@ export default function DailyPractice({ drill }: { drill: SavedDrill | null }) {
         next[key] = entry.drill ? { moves: kept, drill: entry.drill } : { moves: kept }
       }
       setLog(next)
-      setReady(true)
+      setNow(new Date())
     }, 0)
     return () => window.clearTimeout(timer)
   }, [])
 
   useEffect(() => {
     if (!ready) return
-    localStorage.setItem(DAY_STORAGE_KEY, JSON.stringify(log))
+    try {
+      localStorage.setItem(DAY_STORAGE_KEY, JSON.stringify(log))
+    } catch {
+      // Storage blocked or full (private mode, quota): progress stays for this visit only.
+    }
   }, [log, ready])
 
   const toggle = (id: string) => {
+    if (!ready) return
     setLog((current) => {
       const entry = current[today] ?? { moves: [] }
       const next = entry.moves.includes(id) ? entry.moves.filter((item) => item !== id) : [...entry.moves, id]
@@ -83,8 +91,8 @@ export default function DailyPractice({ drill }: { drill: SavedDrill | null }) {
     })
   }
 
-  const days = recentDays(new Date())
-  const chain = streakEnding(log, new Date())
+  const days = now ? recentDays(now) : []
+  const chain = now ? streakEnding(log, now) : 0
   const todayDrill = log[today]?.drill
 
   return (
@@ -97,7 +105,7 @@ export default function DailyPractice({ drill }: { drill: SavedDrill | null }) {
         {daily.moves.map((move) => (
           <li key={move.id}>
             <label className="flex cursor-pointer items-start gap-2.5 py-2.5">
-              <input className="mt-0.5 size-4.5 accent-brand" type="checkbox" checked={moves.includes(move.id)} onChange={() => toggle(move.id)} />
+              <input className="mt-0.5 size-4.5 accent-brand" type="checkbox" disabled={!ready} checked={moves.includes(move.id)} onChange={() => toggle(move.id)} />
               <span>
                 <strong className="block text-[15px] leading-snug font-extrabold text-ink">{move.title}</strong>
                 <span className="text-sm leading-normal text-muted-foreground">{move.text}</span>
@@ -109,9 +117,11 @@ export default function DailyPractice({ drill }: { drill: SavedDrill | null }) {
 
       <div className="mt-6 flex items-end justify-between gap-3">
         <h3 className="text-base font-extrabold text-ink">{daily.week}</h3>
-        <p className="text-sm font-extrabold text-brand">{daily.streak(chain)}</p>
+        {ready ? <p className="text-sm font-extrabold text-brand">{daily.streak(chain)}</p> : null}
       </div>
-      <ol className="mt-4 flex list-none p-0">
+      {/* Same height as the week strip so nothing jumps once the date is known */}
+      {!ready ? <div aria-hidden="true" className="mt-4 h-16.5 rounded-xl bg-[#f4f4f4] motion-safe:animate-pulse" /> : null}
+      <ol className="mt-4 flex list-none p-0" hidden={!ready}>
         {days.map((day, index) => {
           const entry = log[day.key]
           const count = knownMoves(entry?.moves ?? []).length
