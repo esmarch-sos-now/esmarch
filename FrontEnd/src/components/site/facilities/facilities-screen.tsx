@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Bike, Car, LocateFixed, MapPin, Navigation, Phone, PhoneOff, X } from "lucide-react";
+import { Bike, Car, ExternalLink, LocateFixed, MapPin, Navigation, Phone, X } from "lucide-react";
 import AppNav from "@/components/site/app-nav";
 import { Page } from "@/components/site/primitives";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { FacilityMap } from "@/components/site/facilities/facility-map-loader";
 import { facilityScreen } from "@/content/app";
 import { cityCenter, formatDistance, formatPhone } from "@/content/facilities";
 import { useNearbyFacilities, type Point } from "@/lib/api/hooks";
-import { formatDuration, useDirections, type Vehicle } from "@/lib/directions";
+import { directionsAvailable, formatDuration, googleMapsDirectionsUrl, useDirections, type Vehicle } from "@/lib/directions";
 import { cn } from "@/lib/utils";
 
 const vehicles: { id: Vehicle; label: string; icon: typeof Car }[] = [
@@ -20,21 +20,20 @@ const vehicles: { id: Vehicle; label: string; icon: typeof Car }[] = [
 ];
 
 type LocateStatus = "loading" | "ready" | "error";
-type Dialog = null | "ask" | "calling";
 
-// Màn hình Cơ sở y tế gần nhất. Đến từ nút SOS (?sos=1) thì mở ngay hộp Gọi 115 / Hủy,
-// danh sách và bản đồ vẫn hiện phía sau. Bản demo: không gọi thật.
+// Nearest medical facilities screen. Coming from the SOS button (?sos=1) opens the Call 115 / Cancel dialog right away,
+// with the list and map still visible behind it. The Call button opens the phone dialer (tel:115).
 export default function FacilitiesScreen() {
   const s = facilityScreen;
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const [dialog, setDialog] = useState<Dialog>(params.get("sos") ? "ask" : null);
+  const [dialogOpen, setDialogOpen] = useState(params.get("sos") !== null);
   const [position, setPosition] = useState<Point | null>(null);
   const [status, setStatus] = useState<LocateStatus>("loading");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focusVersion, setFocusVersion] = useState(0);
-  const callRef = useRef<HTMLButtonElement>(null);
+  const callRef = useRef<HTMLAnchorElement>(null);
 
   // State is only set from the geolocation callbacks; the initial status is already "loading".
   const requestPosition = useCallback(() => {
@@ -108,7 +107,7 @@ export default function FacilitiesScreen() {
               )}
             </p>
           </div>
-          <Button className="h-auto rounded-full px-5.5 py-3 text-base font-bold shadow-[0_10px_24px_rgba(218,54,26,.3)] hover:bg-brand-dark [&_svg]:size-4.5" onClick={() => setDialog("ask")}>
+          <Button className="h-auto rounded-full px-5.5 py-3 text-base font-bold shadow-[0_10px_24px_rgba(218,54,26,.3)] hover:bg-brand-dark [&_svg]:size-4.5" onClick={() => setDialogOpen(true)}>
             <Phone aria-hidden="true" /> {s.call115}
           </Button>
         </div>
@@ -182,7 +181,7 @@ export default function FacilitiesScreen() {
                       // Khung chỉ đường: chọn phương tiện, chọn tuyến (khớp với tuyến trên bản đồ), xem từng bước
                       <section className="mt-3 rounded-xl border border-[#d2e3fc] bg-[#f6f9fe] p-3" aria-label={`${s.directions.title} ${facility.name}`}>
                         <div className="flex items-center justify-between gap-2">
-                          <div className="inline-flex rounded-full bg-white p-0.5 shadow-[inset_0_0_0_1px_#d2e3fc]" role="group" aria-label={s.directions.vehicle}>
+                          {directionsAvailable && <div className="inline-flex rounded-full bg-white p-0.5 shadow-[inset_0_0_0_1px_#d2e3fc]" role="group" aria-label={s.directions.vehicle}>
                             {vehicles.map(({ id, label, icon: Icon }) => (
                               <button
                                 key={id}
@@ -194,19 +193,30 @@ export default function FacilitiesScreen() {
                                 <Icon aria-hidden="true" /> {label}
                               </button>
                             ))}
-                          </div>
-                          <button type="button" onClick={() => setRouteTo(null)} aria-label={s.directions.close} className="grid size-8 cursor-pointer place-items-center rounded-full text-[#5f6368] hover:bg-white [&_svg]:size-4">
+                          </div>}
+                          <button type="button" onClick={() => setRouteTo(null)} aria-label={s.directions.close} className="ml-auto grid size-8 cursor-pointer place-items-center rounded-full text-[#5f6368] hover:bg-white [&_svg]:size-4">
                             <X aria-hidden="true" />
                           </button>
                         </div>
 
-                        {status !== "ready" && <p className="mt-2 text-xs text-[#8a5a00]">{s.directions.fromCenter}</p>}
+                        {!directionsAvailable && <p className="mt-3 text-sm text-ink">{s.directions.unavailable}</p>}
+                        {directionsAvailable && status !== "ready" && <p className="mt-2 text-xs text-[#8a5a00]">{s.directions.fromCenter}</p>}
                         {directions.isLoading && <p className="mt-3 text-sm text-muted-foreground" role="status">{s.directions.loading}</p>}
                         {directions.error && (
                           <p className="mt-3 text-sm text-[#942025]" role="alert">
                             {directions.error.message}{" "}
                             <button type="button" className="cursor-pointer underline" onClick={() => directions.mutate()}>Thử lại</button>
                           </p>
+                        )}
+                        {(!directionsAvailable || directions.error) && (
+                          <a
+                            href={googleMapsDirectionsUrl({ lat: facility.latitude, lng: facility.longitude })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-[#d2e3fc] bg-white px-3.5 py-1.75 text-[13px] font-semibold text-[#1a73e8] no-underline hover:border-[#1a73e8] [&_svg]:size-3.5"
+                          >
+                            <ExternalLink aria-hidden="true" /> {s.directions.googleMaps}
+                          </a>
                         )}
 
                         {routes.length > 0 && (
@@ -257,8 +267,8 @@ export default function FacilitiesScreen() {
         <p className="mt-5 text-xs leading-[1.6] text-muted-foreground">{s.source}</p>
       </main>
 
-      {/* Hộp Gọi 115 / Hủy (bản demo không gọi thật) */}
-      <Dialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
+      {/* Call 115 / Cancel dialog: the Call button is a tel:115 link, so it places a real call through the phone dialer */}
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent
           showCloseButton={false}
           onOpenAutoFocus={(event) => {
@@ -267,32 +277,21 @@ export default function FacilitiesScreen() {
           }}
           className="w-[min(100%,400px)] max-w-[calc(100%-2rem)] gap-0 rounded-[20px] px-6 pt-7 pb-6 text-center shadow-[0_24px_60px_rgba(0,0,0,.25)] ring-0 sm:max-w-100"
         >
-          <span
-            aria-hidden="true"
-            className={cn(
-              "mx-auto inline-grid size-15 place-items-center rounded-full [&_svg]:size-6.5",
-              dialog === "calling" ? "animate-sos-ring bg-brand text-white motion-reduce:animate-none" : "bg-brand-soft text-brand",
-            )}
-          >
+          <span aria-hidden="true" className="mx-auto inline-grid size-15 place-items-center rounded-full bg-brand-soft text-brand [&_svg]:size-6.5">
             <Phone />
           </span>
-          <DialogTitle className="mt-3.5 text-2xl leading-[1.2] font-black text-ink">{dialog === "calling" ? s.dialog.calling : s.dialog.title}</DialogTitle>
-          <DialogDescription className="mt-2.5 text-[15px] leading-[1.55]">{dialog === "calling" ? s.dialog.demo : s.dialog.text}</DialogDescription>
-          <DialogFooter className={cn("mt-5.5 grid gap-2.5 sm:flex-none", dialog === "calling" ? "grid-cols-1" : "grid-cols-2")}>
-            {dialog === "calling" ? (
-              <Button ref={callRef} className="h-11 rounded-full text-base font-semibold [&_svg]:size-4.5" onClick={() => setDialog(null)}>
-                <PhoneOff aria-hidden="true" /> {s.dialog.end}
-              </Button>
-            ) : (
-              <>
-                <Button variant="outline" className="h-11 rounded-full border-2 border-line text-base font-semibold hover:border-ink hover:bg-white" onClick={() => setDialog(null)}>
-                  {s.dialog.cancel}
-                </Button>
-                <Button ref={callRef} className="h-11 rounded-full text-base font-semibold [&_svg]:size-4.5" onClick={() => setDialog("calling")}>
-                  <Phone aria-hidden="true" /> {s.dialog.call}
-                </Button>
-              </>
-            )}
+          <DialogTitle className="mt-3.5 text-2xl leading-[1.2] font-black text-ink">{s.dialog.title}</DialogTitle>
+          <DialogDescription className="mt-2.5 text-[15px] leading-[1.55]">{s.dialog.text}</DialogDescription>
+          <DialogFooter className="mt-5.5 grid grid-cols-2 gap-2.5 sm:flex-none">
+            <Button variant="outline" className="h-11 rounded-full border-2 border-line text-base font-semibold hover:border-ink hover:bg-white" onClick={() => setDialogOpen(false)}>
+              {s.dialog.cancel}
+            </Button>
+            <Button asChild className="h-11 rounded-full text-base font-semibold [&_svg]:size-4.5">
+              {/* Close the dialog once the dialer opens, so the facility list is visible when the user comes back */}
+              <a ref={callRef} href="tel:115" onClick={() => setDialogOpen(false)}>
+                <Phone aria-hidden="true" /> {s.dialog.call}
+              </a>
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

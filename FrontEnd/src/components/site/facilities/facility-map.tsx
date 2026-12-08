@@ -282,7 +282,7 @@ export default function FacilityMap({ facilities, location, selectedId, focusVer
         <p className="my-3 px-3.5 text-[13px] leading-[1.7] text-[#942025]" role="status">
           {TOKEN
             ? "Bản đồ chưa tải được. Bạn vẫn có thể xem địa chỉ và gọi từ danh sách. "
-            : "Chưa cấu hình NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN nên chưa hiện bản đồ. Danh sách bên dưới vẫn dùng được. "}
+            : "Bản đồ hiện chưa dùng được. Danh sách bên dưới vẫn dùng được để gọi và xem địa chỉ. "}
           {TOKEN && (
             <button type="button" className="min-h-11 cursor-pointer px-3 py-1 underline" onClick={() => { setFailed(false); setRetry((value) => value + 1); }}>
               Tải lại bản đồ

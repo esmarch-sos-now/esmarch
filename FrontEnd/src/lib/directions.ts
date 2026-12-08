@@ -1,6 +1,7 @@
 "use client";
 
 import useSWR from "swr";
+import { networkError } from "@/lib/api/client";
 import type { Point } from "@/lib/api/hooks";
 
 // Chỉ đường bằng Mapbox Directions API (cùng token với bản đồ). Mapbox không có chế độ riêng cho xe máy:
@@ -22,6 +23,12 @@ export type Route = {
 };
 
 const TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN;
+
+/** In-app directions need the Mapbox token; without it the screen offers Google Maps instead. */
+export const directionsAvailable = Boolean(TOKEN);
+
+/** Google Maps directions to `to` from wherever the user is (Google Maps locates them itself). */
+export const googleMapsDirectionsUrl = (to: Point) => `https://www.google.com/maps/dir/?api=1&destination=${to.lat},${to.lng}`;
 
 const PROFILE: Record<Vehicle, { profile: string; exclude?: string }> = {
   car: { profile: "mapbox/driving-traffic" },
@@ -50,8 +57,19 @@ async function fetchRoutes([, vehicle, from, to]: [string, Vehicle, string, stri
     access_token: TOKEN ?? "",
   });
   if (exclude) params.set("exclude", exclude);
-  const response = await fetch(`https://api.mapbox.com/directions/v5/${profile}/${from};${to}?${params}`);
-  const body = (await response.json().catch(() => null)) as MapboxResponse | null;
+  let response: Response;
+  let body: MapboxResponse | null;
+  try {
+    response = await fetch(`https://api.mapbox.com/directions/v5/${profile}/${from};${to}?${params}`, { signal: AbortSignal.timeout(10_000) });
+    body = (await response.json().catch((cause: unknown) => {
+      // A malformed body is a service error (handled below); a cut-off one is a network error.
+      if (cause instanceof SyntaxError) return null;
+      throw cause;
+    })) as MapboxResponse | null;
+  } catch (cause) {
+    // fetch's own errors ("Failed to fetch", timeout) are English: show a Vietnamese one instead.
+    throw networkError(cause);
+  }
   if (!response.ok || !body || body.code !== "Ok") {
     throw new Error(body?.code === "NoRoute" ? "Không tìm được đường đi tới cơ sở này." : "Chưa lấy được đường đi. Hãy thử lại.");
   }

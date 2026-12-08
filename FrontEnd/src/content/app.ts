@@ -132,6 +132,7 @@ export const supportCopy = {
     noOneYet: 'Chưa có ai nhận sau 2 phút. Hãy gọi 115 hoặc tới cơ sở y tế gần nhất, yêu cầu của bạn vẫn đang được giữ.',
     facilities: 'Cơ sở y tế gần nhất',
     cancel: 'Huỷ yêu cầu',
+    cancelFailed: 'Chưa huỷ được yêu cầu, yêu cầu vẫn đang mở. Hãy kiểm tra kết nối rồi thử lại.',
     accepted: 'Đã có người nhận trợ giúp',
     onTheWay: 'Đang trên đường tới chỗ bạn',
     distance: (d: string) => `Cách bạn ${d}`,
@@ -354,9 +355,6 @@ export function formatCourseDate(iso: string | null | undefined): string {
 // Menu trên các trang app; trang Cơ sở y tế được mở từ luồng SOS nên không nằm trong menu
 export const appNav = appPages.filter((page) => page.nav).map((page) => ({ path: page.path, label: page.nav as string }))
 
-
-// Màn hình Cơ sở y tế gần nhất: nhấn SOS sẽ mở màn này kèm hộp Gọi 115 / Hủy.
-// Bản demo không gọi thật: nút Gọi chỉ hiện trạng thái đang gọi
 // Màn hình Trợ lý sơ cứu bằng giọng nói
 export const assistantScreen = {
   title: 'Trợ lý sơ cứu',
@@ -383,6 +381,7 @@ export const assistantScreen = {
     'Khi gọi, trình duyệt sẽ xin quyền micro. Âm thanh được gửi tới dịch vụ AI (OpenAI, qua Vercel AI Gateway) để trợ lý nghe và trả lời; trang này không lưu âm thanh. Trợ lý không thay thế cấp cứu: trong nguy hiểm tính mạng hãy gọi 115.'
 }
 
+// Màn hình Cơ sở y tế gần nhất: nhấn SOS sẽ mở màn này kèm hộp Gọi 115 / Hủy (nút Gọi mở tel:115)
 export const facilityScreen = {
   title: 'Cơ sở y tế gần bạn',
   locating: 'Đang xác định vị trí của bạn…',
@@ -404,7 +403,9 @@ export const facilityScreen = {
     alternative: 'Tuyến khác',
     steps: 'Xem từng bước',
     fromCenter: 'Chưa định vị được bạn: đang chỉ đường từ trung tâm TP.HCM.',
-    motorbikeNote: 'Xe máy: tuyến tránh đường cao tốc, thời gian là ước tính.'
+    motorbikeNote: 'Xe máy: tuyến tránh đường cao tốc, thời gian là ước tính.',
+    unavailable: 'Chỉ đường trong ứng dụng hiện chưa dùng được. Hãy mở chỉ đường bằng Google Maps.',
+    googleMaps: 'Mở chỉ đường bằng Google Maps'
   },
   emergency: 'Có cấp cứu',
   hours24: 'Trực 24/24',
@@ -415,9 +416,6 @@ export const facilityScreen = {
     title: 'Gọi cấp cứu 115?',
     text: 'Bạn sắp gọi đến tổng đài cấp cứu 115. Danh sách cơ sở y tế gần bạn vẫn hiện ở phía sau.',
     call: 'Gọi',
-    cancel: 'Hủy',
-    calling: 'Đang gọi 115…',
-    demo: 'Bản demo: không thực hiện cuộc gọi thật.',
-    end: 'Kết thúc'
+    cancel: 'Hủy'
   }
 }
