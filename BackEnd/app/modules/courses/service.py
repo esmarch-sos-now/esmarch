@@ -12,7 +12,7 @@ verifies it and regenerates the same questions to grade them. The seed is derive
 so the answer key cannot be computed from the token. A token is graded once (the graded nonce is a row in
 `course_quiz_attempts`, so this holds across serverless instances), expires after QUIZ_TOKEN_TTL_SECONDS, and a token
 from an older version of the pool gets 409. `new_quiz` takes the previous token of the lesson, if any, and avoids the
-items it asked, so a new attempt brings different questions.
+items it asked, so a new attempt brings different questions. PASS_SCORE correct answers out of QUIZ_SIZE pass.
 
 The quiz of a lesson not yet passed only opens once its video has been watched: the player reports how far it got
 (`watch`), and the server lets that grow by no more than the real time between two reports, so the video has to
@@ -51,7 +51,7 @@ from app.modules.courses.content import (
     Lesson,
 )
 from app.modules.courses.models import CourseProgress, CourseQuizAttempt, LessonWatch
-from app.modules.courses.quiz import QUIZ_SIZE, GeneratedQuestion, generate_quiz, pool_version
+from app.modules.courses.quiz import PASS_SCORE, QUIZ_SIZE, GeneratedQuestion, generate_quiz, pool_version
 from app.modules.courses.schemas import (
     CompletedCourseView,
     CourseOverview,
@@ -405,7 +405,7 @@ class CourseService:
 
         correct = [answer == question.answer for answer, question in zip(answers, quiz, strict=True)]
         correct_count = sum(correct)
-        passed = correct_count == len(quiz)
+        passed = correct_count >= PASS_SCORE
         # A failed quiz says which answers were wrong, not the right ones: those would make the next try a lookup.
         results = [
             QuizAnswerResult(

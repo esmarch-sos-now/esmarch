@@ -45,5 +45,5 @@ def new_quiz(
 
 @router.post("/{course_id}/lessons/{lesson_id}/quiz", response_model=QuizResult)
 def quiz(course_id: str, lesson_id: str, submission: QuizSubmission, user: CurrentUser, session: Db) -> QuizResult:
-    """Grade the quiz issued with `token` and record the lesson as completed when every answer is correct."""
+    """Grade the quiz issued with `token` and record the lesson as completed when enough answers are correct."""
     return course_service.submit_quiz(session, user, course_id, lesson_id, submission.token, submission.answers)

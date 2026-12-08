@@ -15,6 +15,7 @@ from functools import cache
 from app.modules.courses.video_questions import LESSON_QUESTIONS, QuizItem
 
 QUIZ_SIZE = 5
+PASS_SCORE = 3  # correct answers needed to pass a lesson
 OPTIONS = 4
 
 
