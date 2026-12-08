@@ -103,6 +103,8 @@ jobs:
           ESMARCH_KEY_ALIAS: ${{ secrets.ESMARCH_KEY_ALIAS }}
           ESMARCH_KEY_PASSWORD: ${{ secrets.ESMARCH_KEY_PASSWORD }}
           ESMARCH_BACKEND_URL: ${{ vars.ESMARCH_BACKEND_URL }}
+          # Monotonic build number; Gradle derives distinct phone and watch version codes from it
+          ESMARCH_VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew :mobile:bundleRelease :wear:bundleRelease
 
       - name: Locate outputs
