@@ -32,13 +32,18 @@ export type SupporterProfile = {
   justVerified?: boolean; // approved since the user last looked: say so once, then POST /me/welcome
 };
 
-/** One cache entry for every screen (supporter page, courses, account card, menu): a change shows everywhere. */
+/**
+ * One cache entry per account, shared by every screen (supporter page, courses, account card, menu): a change shows
+ * everywhere, and switching accounts never shows the previous account's profile.
+ */
 export const SUPPORTER_KEY = "support-profile";
+
+export const supporterKey = (userId: string) => [SUPPORTER_KEY, userId] as const;
 
 export function useSupporterProfile() {
   const { user } = useSession();
   const authFetch = useAuthFetch();
-  return useSWR<SupporterProfile>(user ? SUPPORTER_KEY : null, async () => {
+  return useSWR<SupporterProfile>(user ? supporterKey(user.id) : null, async () => {
     const response = await authFetch("/api/support/me");
     if (!response.ok) throw new Error(String(response.status));
     return (await response.json()) as SupporterProfile;

@@ -2,7 +2,13 @@
 // cookies the server and src/proxy.ts can read). Accounts are a phone number and a password; SMS codes are only used
 // to verify the number (at sign-up, and before a password reset). Calls to FastAPI go to /backend/* with
 // `Authorization: Bearer <Supabase access token>`, which the backend verifies against the project's signing keys.
-import type { AuthError as SupabaseAuthError, User as SupabaseUser } from "@supabase/supabase-js";
+import {
+  isAuthApiError,
+  isAuthRetryableFetchError,
+  isAuthSessionMissingError,
+  type AuthError as SupabaseAuthError,
+  type User as SupabaseUser,
+} from "@supabase/supabase-js";
 import { API_BASE } from "@/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
 
@@ -132,15 +138,39 @@ export const authApi = {
     if (refreshed.error) fail(refreshed.error);
     return toUser(refreshed.data.user);
   },
+  /**
+   * Ends the session on the server (this one, or every one) and clears it from this browser. If the server call fails
+   * (offline, server error) the session is still cleared locally; this only throws when even that fails.
+   */
   logout: async (everywhere: boolean) => {
-    const { error } = await supabase().auth.signOut({ scope: everywhere ? "global" : "local" });
-    if (error && error.status !== 401 && error.status !== 403) fail(error); // an already-ended session is fine
+    const auth = supabase().auth;
+    const { error } = await auth.signOut({ scope: everywhere ? "global" : "local" });
+    if (!error || sessionAlreadyEnded(error)) return; // supabase-js has already cleared the local session
+    // The server call failed (offline, auth outage). A "local" sign-out clears this browser's session before it
+    // contacts the server, so its own error says nothing about that; check what is left instead.
+    await auth.signOut({ scope: "local" }).catch(() => undefined);
+    const left = await auth.getSession();
+    if (left.data.session || (left.error && !isAuthSessionMissingError(left.error))) fail(error);
   },
 };
+
+/** The server no longer knows the session (expired, revoked, or the user was deleted): signing out is already done. */
+const sessionAlreadyEnded = (error: SupabaseAuthError) =>
+  error.status === 401 || error.status === 403 || error.status === 404;
 
 /** Lets the backend know the account (it keeps each account's role and lock, for the admin page). Best effort. */
 function introduce() {
   void authFetch("/api/auth/me").catch(() => undefined);
+}
+
+/**
+ * A refresh error that really ends the session: no session to refresh, or the auth server refused the refresh token
+ * (400/401). Network failures and 5xx (AuthRetryableFetchError) say nothing about the session.
+ */
+function signedOutBy(error: SupabaseAuthError): boolean {
+  if (isAuthRetryableFetchError(error)) return false;
+  if (isAuthSessionMissingError(error)) return true;
+  return isAuthApiError(error) && (error.status === 400 || error.status === 401);
 }
 
 /** The current access token, refreshed by supabase-js when it is about to expire. */
@@ -152,7 +182,8 @@ async function accessToken(): Promise<string | null> {
 /**
  * fetch() for authenticated backend calls: `authFetch("/api/...")` goes to /backend/api/... with
  * `Authorization: Bearer <access token>`. On a 401 it refreshes the session once and retries; `onSignedOut` runs
- * if there is no session or the refresh fails.
+ * only when the auth server rejects the session (no session, or a refresh token it refuses), never for a network
+ * error or an auth-server outage during the refresh, which leave the user signed in.
  */
 export async function authFetch(path: string, init: RequestInit = {}, onSignedOut?: () => void): Promise<Response> {
   const send = (token: string | null) => {
@@ -163,7 +194,11 @@ export async function authFetch(path: string, init: RequestInit = {}, onSignedOu
   const first = await send(await accessToken());
   if (first.status !== 401) return first;
   const { data, error } = await supabase().auth.refreshSession();
-  if (error || !data.session) {
+  if (error) {
+    if (signedOutBy(error)) onSignedOut?.();
+    return first;
+  }
+  if (!data.session) {
     onSignedOut?.();
     return first;
   }
