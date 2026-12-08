@@ -1,4 +1,13 @@
-plugins { id("org.jetbrains.kotlin.jvm") }
-kotlin { jvmToolchain(21); compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
-java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-dependencies { testImplementation("junit:junit:4.13.2") }
+plugins { id("org.jetbrains.kotlin.multiplatform") }
+
+// Pure Kotlin first-aid content and logic shared by the phone (Android + iOS through :shared) and the watch
+kotlin {
+    jvmToolchain(21)
+    jvm { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+    iosX64()
+    iosArm64()
+    iosSimulatorArm64()
+    sourceSets {
+        commonTest.dependencies { implementation(kotlin("test")) }
+    }
+}

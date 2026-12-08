@@ -1,8 +1,5 @@
 package vn.esmarch.core
 
-import java.text.Normalizer
-import java.util.Locale
-
 data class AidStep(val title: String, val instruction: String)
 data class Scenario(
     val id: String, val title: String, val subtitle: String, val symbol: String,
@@ -51,8 +48,8 @@ object FirstAid {
             "https://www.sja.org.uk/first-aid-advice/severe-bleeding/")
     )
     fun find(id: String?): Scenario? = scenarios.find { it.id == id }
-    fun normalize(text: String): String = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"), "").replace('đ', 'd')
+    /** Lowercase without diacritics, đ → d ("Bất tỉnh" → "bat tinh"). */
+    fun normalize(text: String): String = VietnameseText.fold(text)
 
     /** No confidence percentages or default diagnosis on unknown/ambiguous speech. */
     fun classify(text: String): List<Scenario> {
@@ -64,8 +61,7 @@ object FirstAid {
     }
 
     /** Lowercase NFC words, split on anything that is not a letter or digit. */
-    private fun words(text: String): List<String> =
-        Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFC).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+    private fun words(text: String): List<String> = VietnameseText.words(text)
 
     /**
      * Whole-word phrase match. An accented input word must match the keyword exactly ("học" is not "hóc",
