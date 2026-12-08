@@ -13,6 +13,9 @@
 The cost cap does not depend on the browser: `reap` (run by a cron and at the start of every new call) hangs up any
 call past `expires_at`, any call whose browser stopped sending heartbeats, and any call `voice_handoff_end_seconds`
 after its hand-over. A browser that simply vanishes is also ended by OpenAI itself within seconds.
+
+Database work is synchronous (SQLAlchemy + psycopg), so the async steps below run it in the threadpool
+(`run_in_threadpool`) instead of on the event loop; only OpenAI calls are awaited there.
 """
 
 import asyncio
@@ -27,6 +30,7 @@ from typing import Any
 from sqlalchemy import delete, func, text, update
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
+from starlette.concurrency import run_in_threadpool
 
 from app.core import clock
 from app.core.config import Settings
@@ -116,13 +120,21 @@ def _active():
 # ---- start ------------------------------------------------------------------------------------------------------
 
 
-async def create_call(session: Session, s: Settings, *, ip: str, sdp: str) -> dict[str, Any]:
-    await reap(session, s)
-    now = clock.now()
-    ip_hash = _hash(s.openai_api_key, ip)
-    token = secrets.token_urlsafe(32)
-    call_id = uuid.uuid4().hex
+def _finish(session: Session, row_id: str, reason: str) -> None:
+    session.execute(_ended(row_id, reason))
+    session.commit()
 
+
+def _store(session: Session, row: VoiceCall) -> None:
+    session.add(row)
+    session.commit()
+
+
+def _reserve(session: Session, s: Settings, ip: str, token: str) -> tuple[VoiceCall, str]:
+    """Takes one of the `voice_max_sessions` slots for this caller (per-IP limit), or raises. Returns the row and its
+    id (read before the commit expires the row: reading it later would query the database on the event loop)."""
+    now = clock.now()
+    ip_hash = _hash(s.ip_hash_key, ip)
     session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _SLOT_LOCK})
     window = now - timedelta(seconds=s.public_api_rate_limit_window_seconds)
     recent = session.scalar(
@@ -134,6 +146,7 @@ async def create_call(session: Session, s: Settings, *, ip: str, sdp: str) -> di
     if (session.scalar(select(func.count()).where(_active())) or 0) >= s.voice_max_sessions:
         session.rollback()
         raise Busy()
+    call_id = uuid.uuid4().hex
     row = VoiceCall(
         id=call_id,
         token_hash=_token_hash(token),
@@ -145,17 +158,21 @@ async def create_call(session: Session, s: Settings, *, ip: str, sdp: str) -> di
     )
     session.add(row)
     session.commit()  # the slot is ours; the lock is released before OpenAI is called
+    return row, call_id
 
+
+async def create_call(session: Session, s: Settings, *, ip: str, sdp: str) -> dict[str, Any]:
+    await reap(session, s)
+    token = secrets.token_urlsafe(32)
+    row, call_id = await run_in_threadpool(_reserve, session, s, ip, token)
     try:
         session_id, answer = await live.start_session(s, sdp)
     except live.LiveError as e:
-        session.execute(_ended(call_id, "failed"))  # frees the slot; still counts toward the per-IP limit
-        session.commit()
+        await run_in_threadpool(_finish, session, call_id, "failed")  # frees the slot; still counts toward the limit
         log.warning("voice: could not start a Live session", exc_info=True)
         raise Unavailable() from e
     row.openai_session_id = session_id
-    session.add(row)
-    session.commit()
+    await run_in_threadpool(_store, session, row)
     return {
         "callId": call_id,
         "token": token,
@@ -194,8 +211,7 @@ async def ensure_live(session: Session, s: Settings, row: VoiceCall) -> None:
 async def _gone(session: Session, row_id: str, error: live.LiveError) -> VoiceError:
     """OpenAI no longer has the session: the call is over (its slot is freed)."""
     if isinstance(error, live.SessionGone):
-        session.execute(_ended(row_id, "gone"))
-        session.commit()
+        await run_in_threadpool(_finish, session, row_id, "gone")
         return Gone()
     return Unavailable()
 
@@ -211,7 +227,7 @@ def _save(row: VoiceCall, call: CallSession, meta: dict[str, Any]) -> None:
 
 async def run_tools(session: Session, s: Settings, row: VoiceCall, calls: list[dict[str, str]]) -> dict[str, Any]:
     if row.tool_posts >= s.voice_max_tool_posts:
-        session.rollback()
+        await run_in_threadpool(session.rollback)
         raise TooMany()
     screen: list[dict[str, Any]] = []
     call, meta = _call(row, screen)
@@ -229,8 +245,7 @@ async def run_tools(session: Session, s: Settings, row: VoiceCall, calls: list[d
     if call.handed_off and row.handoff_at is None:
         row.handoff_at = clock.now()
     session_id, row_id = row.openai_session_id or "", row.id
-    session.add(row)
-    session.commit()  # no lock is held while OpenAI is called
+    await run_in_threadpool(_store, session, row)  # no lock is held while OpenAI is called
 
     try:
         await live.send(s, session_id, live.tool_result_events(outputs))
@@ -243,7 +258,7 @@ async def run_tools(session: Session, s: Settings, row: VoiceCall, calls: list[d
 async def nudge(session: Session, s: Settings, row: VoiceCall, kind: str) -> dict[str, Any]:
     """Say something the browser's timers asked for, if the call's state says it is due."""
     if row.nudges >= s.voice_max_nudges:
-        session.rollback()
+        await run_in_threadpool(session.rollback)
         raise TooMany()
     screen: list[dict[str, Any]] = []
     call, meta = _call(row, screen)
@@ -272,8 +287,7 @@ async def nudge(session: Session, s: Settings, row: VoiceCall, kind: str) -> dic
     row.nudges += 1
     _save(row, call, meta)
     session_id, row_id = row.openai_session_id or "", row.id
-    session.add(row)
-    session.commit()
+    await run_in_threadpool(_store, session, row)
     if line is None:
         return reply
     try:
@@ -308,21 +322,25 @@ def _ended(row_id: str, reason: str):
     )
 
 
+def _leave_for_reaper(session: Session, row_id: str) -> None:
+    """Marks the call long silent, so the next reaper run hangs it up again."""
+    session.execute(
+        update(VoiceCall).where(VoiceCall.id == row_id).values(last_seen_at=clock.now() - timedelta(days=1))  # pyright: ignore[reportArgumentType]
+    )
+    session.commit()
+
+
 async def end(session: Session, s: Settings, row: VoiceCall, reason: str) -> None:
     session_id, row_id = row.openai_session_id, row.id
-    session.commit()  # release the row lock before calling OpenAI
+    await run_in_threadpool(session.commit)  # release the row lock before calling OpenAI
     if session_id:
         try:
             await live.hang_up(s, session_id)
         except live.LiveError:
             log.warning("voice: hang up failed; the reaper will retry", exc_info=True)
-            session.execute(
-                update(VoiceCall).where(VoiceCall.id == row_id).values(last_seen_at=clock.now() - timedelta(days=1))  # pyright: ignore[reportArgumentType]
-            )
-            session.commit()
+            await run_in_threadpool(_leave_for_reaper, session, row_id)
             return
-    session.execute(_ended(row_id, reason))
-    session.commit()
+    await run_in_threadpool(_finish, session, row_id, reason)
 
 
 # ---- the cost cap -----------------------------------------------------------------------------------------------
@@ -349,17 +367,7 @@ async def reap(session: Session, s: Settings) -> int:
     cap by starting calls and never connecting.
     """
     now = clock.now()
-    rows = session.exec(
-        select(  # pyright: ignore[reportCallIssue]
-            VoiceCall.id,
-            VoiceCall.openai_session_id,
-            VoiceCall.expires_at,
-            VoiceCall.handoff_at,
-            VoiceCall.last_seen_at,
-            VoiceCall.created_at,
-        ).where(_active())
-    ).all()
-    session.commit()
+    rows = await run_in_threadpool(_active_calls, session)
 
     due: list[tuple[str, str | None, str]] = []
     probe: list[tuple[str, str]] = []
@@ -379,16 +387,40 @@ async def reap(session: Session, s: Settings) -> int:
             except live.LiveError:
                 log.warning("voice: reaper could not hang up a call; will retry", exc_info=True)
                 continue
-        try:
-            # A request may hold the row; never wait long for it (this runs on the event loop).
-            session.execute(text("SET LOCAL lock_timeout = '2s'"))
-            session.execute(_ended(row_id, reason))
-            session.commit()
+        if await run_in_threadpool(_reap_one, session, row_id, reason):
             ended += 1
-        except OperationalError:
-            session.rollback()
+    await run_in_threadpool(_forget_ended, session, now)
+    return ended
+
+
+def _active_calls(session: Session) -> list[Any]:
+    rows = session.exec(
+        select(  # pyright: ignore[reportCallIssue]
+            VoiceCall.id,
+            VoiceCall.openai_session_id,
+            VoiceCall.expires_at,
+            VoiceCall.handoff_at,
+            VoiceCall.last_seen_at,
+            VoiceCall.created_at,
+        ).where(_active())
+    ).all()
+    session.commit()
+    return list(rows)
+
+
+def _reap_one(session: Session, row_id: str, reason: str) -> bool:
+    try:
+        # A request may hold the row; never wait long for it (a threadpool worker is busy meanwhile).
+        session.execute(text("SET LOCAL lock_timeout = '2s'"))
+        _finish(session, row_id, reason)
+        return True
+    except OperationalError:
+        session.rollback()
+        return False
+
+
+def _forget_ended(session: Session, now: datetime) -> None:
     session.execute(
         delete(VoiceCall).where(VoiceCall.ended_at.is_not(None), VoiceCall.created_at < now - _RETENTION)  # pyright: ignore[reportOptionalMemberAccess, reportAttributeAccessIssue, reportOperatorIssue]
     )
     session.commit()
-    return ended

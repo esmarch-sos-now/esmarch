@@ -9,6 +9,7 @@ whoever calls.
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session
@@ -131,13 +132,13 @@ async def nudge(body: Nudge, row: Call, session: DB, s: Configured) -> dict:
 @router.post("/calls/{call_id}/step")
 async def step(body: StepMoved, row: Call, session: DB, s: Configured) -> dict:
     await _live(session, s, row)
-    return service.follow_step(session, row, body.guide_id, body.step_index)
+    return await run_in_threadpool(service.follow_step, session, row, body.guide_id, body.step_index)
 
 
 @router.post("/calls/{call_id}/heartbeat")
 async def heartbeat(row: Call, session: DB, s: Configured) -> dict:
     await _live(session, s, row)
-    return service.heartbeat(session, row)
+    return await run_in_threadpool(service.heartbeat, session, row)
 
 
 @router.post("/calls/{call_id}/end", status_code=status.HTTP_204_NO_CONTENT)
@@ -149,7 +150,9 @@ async def end(row: Call, session: DB, s: Configured, body: EndCall | None = None
 async def reap(session: DB, authorization: Annotated[str, Header()] = "") -> JSONResponse:
     """For a scheduler (Vercel Cron sends `Authorization: Bearer $CRON_SECRET`; Supabase pg_cron can do the same)."""
     s = get_settings()
-    if len(s.cron_secret) < 16 or not service.hmac.compare_digest(authorization, f"Bearer {s.cron_secret}"):
+    expected = f"Bearer {s.cron_secret}".encode()
+    # Compared as bytes: compare_digest refuses str with non-ASCII characters (TypeError -> 500).
+    if len(s.cron_secret) < 16 or not service.hmac.compare_digest(authorization.encode(), expected):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unauthorized.")
     ended = await service.reap(session, s) if s.voice_configured else 0
     return JSONResponse({"ended": ended}, headers={"Cache-Control": "no-store"})
