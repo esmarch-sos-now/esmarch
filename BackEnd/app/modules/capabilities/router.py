@@ -7,12 +7,14 @@ from app.modules.aeds.service import operational
 from app.modules.facilities import catalog as facility_catalog
 from app.modules.guides.schemas import Audience
 from app.modules.guides.service import catalog as guides
+from app.modules.support.service import PRESENCE_TTL, REQUEST_TTL
 
 router = APIRouter(prefix="/api", tags=["capabilities"])
 
 
 @router.get("/capabilities")
 def capabilities(session: Session = Depends(get_session)) -> dict:
+    s = get_settings()
     g = guides.all("vi", Audience.ADULT, True)
     return {
         "project": "Esmarch",
@@ -35,11 +37,13 @@ def capabilities(session: Session = Depends(get_session)) -> dict:
         },
         "phase3": {
             "apiReady": True,
-            "adminConfigured": get_settings().admin_configured,
-            "delivery": "RESPONDER_POLLING",
-            "presenceTtlSeconds": 300,
-            "requestTtlSeconds": 600,
-            "storage": "SINGLE_INSTANCE_MEMORY",
+            "adminConfigured": s.admin_configured,
+            # The same values POST /api/support-requests reports and uses.
+            "delivery": "RESPONDER_PUSH" if s.realtime_configured else "RESPONDER_POLLING",
+            "presenceTtlSeconds": int(PRESENCE_TTL.total_seconds()),
+            "requestTtlSeconds": int(REQUEST_TTL.total_seconds()),
+            "storage": "POSTGRES",  # presence, requests and invitations; shared by every instance
+            "mediaStorage": "SUPABASE_STORAGE" if s.realtime_configured else "PROCESS_MEMORY",
             "dispatchConnected": False,
         },
     }
