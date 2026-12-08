@@ -7,10 +7,10 @@ from app.common.schemas import CamelModel
 
 
 class AlertIn(CamelModel):
-    scenario_id: Annotated[str, Field(min_length=1, pattern=r"\S")]
-    latitude: Annotated[float, Field(allow_inf_nan=False)]
-    longitude: Annotated[float, Field(allow_inf_nan=False)]
-    note: str | None = None
+    scenario_id: Annotated[str, Field(min_length=1, max_length=64, pattern=r"\S")]
+    latitude: Annotated[float, Field(allow_inf_nan=False, ge=-90, le=90)]
+    longitude: Annotated[float, Field(allow_inf_nan=False, ge=-180, le=180)]
+    note: Annotated[str | None, Field(max_length=500)] = None
 
 
 class AlertOut(CamelModel):
