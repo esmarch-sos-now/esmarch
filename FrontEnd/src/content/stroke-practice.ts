@@ -1,4 +1,4 @@
-// Nội dung bài luyện tránh đột quỵ. Chỉ là ôn tập, không phải chẩn đoán.
+// Copy of the stroke awareness practice. Practice only, not a diagnosis.
 
 export const strokePractice = {
   title: 'Nhận biết đột quỵ',
@@ -22,12 +22,17 @@ export const strokePractice = {
     intro: 'Bấm nút tròn và căn người theo nét trắng.',
     follow: 'Căn theo nét trắng',
     frames: [
-      { id: 'face' as const, title: 'Cười', text: 'Nhìn thẳng camera và cười.' },
-      { id: 'arms' as const, title: 'Giơ hai tay', text: 'Giơ cả hai tay ngang vai và giữ.' },
-      { id: 'speech' as const, title: 'Nói một câu', text: 'Nói to: Hôm nay trời đẹp.' }
+      { id: 'face' as const, letter: 'F', title: 'Cười', text: 'Nhìn thẳng camera và cười.' },
+      { id: 'arms' as const, letter: 'A', title: 'Giơ hai tay', text: 'Giơ cả hai tay ngang vai và giữ.' },
+      { id: 'speech' as const, letter: 'S', title: 'Nói một câu', text: 'Nói to: Hôm nay trời đẹp.' }
     ],
     start: 'Bắt đầu bài luyện',
+    shutter: 'Bắt đầu',
     again: 'Làm lại',
+    stepsLabel: 'Các bước của bài luyện',
+    stepState: { done: 'đã xong', active: 'đang làm', upcoming: 'sắp tới', selected: 'đang xem nét mẫu' },
+    listening: 'Đang nghe…',
+    resultTitle: 'Kết quả 3 động tác',
     preparing: 'Đang mở camera và chuẩn bị nhận diện…',
     countdown: 'Chuẩn bị',
     facePrompt: 'Nhìn thẳng camera và cười.',
@@ -88,6 +93,28 @@ export const strokePractice = {
     progress: (done: number, total: number) => `${done}/${total} động tác hôm nay`,
     streak: (days: number) => days > 0 ? `${days} ngày liên tiếp` : 'Chưa có chuỗi ngày',
     week: '7 ngày gần đây',
+    streakKeep: 'Luyện hôm nay để giữ chuỗi.',
+    streakDone: 'Hôm nay đã luyện tập.',
+    allDone: (total: number) => `Hoàn thành ${total}/${total} động tác hôm nay 🎉`,
+    celebrate: {
+      title: 'Tuyệt vời! Hôm nay bạn đã luyện tập',
+      streak: (days: number) => `Chuỗi ${days} ngày liên tiếp`,
+      unit: 'ngày',
+      milestone: 'Cột mốc mới',
+      cta: 'Tiếp tục',
+      // Short motivational line, with special copy on the 3, 7, 14 and 30 day milestones.
+      cheer: (days: number) => {
+        if (days <= 1) return 'Khởi đầu tốt! Quay lại ngày mai để nối dài chuỗi nhé.'
+        if (days === 3) return '3 ngày liền rồi! Thói quen tốt đang hình thành.'
+        if (days === 7) return 'Tròn một tuần! Bạn đang giữ nhịp rất đều.'
+        if (days === 14) return 'Hai tuần bền bỉ. Cơ thể bạn sẽ cảm ơn bạn!'
+        if (days === 30) return 'Một tháng trọn vẹn! Sự kiên trì của bạn thật đáng nể.'
+        if (days > 30) return 'Chuỗi dài đáng nể! Tiếp tục giữ lửa mỗi ngày nhé.'
+        return 'Mỗi ngày một chút. Giữ lửa nhé!'
+      },
+      next: (left: number, goal: number) => `Thêm ${left} ngày nữa để đạt mốc ${goal} ngày`,
+      announce: (days: number) => `Tuyệt vời! Hôm nay bạn đã luyện tập. Chuỗi ${days} ngày liên tiếp.`
+    },
     empty: 'Chưa có buổi nào. Đánh dấu động tác hoặc làm bài camera để bắt đầu.',
     first: 'Đây là buổi đầu tiên được lưu.',
     movesCompare: (today: number, before: number) => `Hôm nay ${today}/5 động tác. Buổi trước ${before}/5.`,
@@ -104,4 +131,6 @@ export const strokePractice = {
 }
 
 export const DAY_STORAGE_KEY = 'sos-now-stroke-days'
+export const CELEBRATED_STORAGE_KEY = 'sos-now-stroke-celebrated'
+export const STREAK_MILESTONES = [3, 7, 14, 30] as const
 
