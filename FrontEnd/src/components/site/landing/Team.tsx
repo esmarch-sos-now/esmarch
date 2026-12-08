@@ -13,9 +13,8 @@ const ngocHuu = '/site/team/ngoc-huu.webp'
 const quynhGiao = '/site/team/quynh-giao.webp'
 const yenNhi = '/site/team/yen-nhi.webp'
 const thuHuyen = '/site/team/thu-huyen.webp'
-const hoangNam = '/site/team/hoang-nam.webp'
 
-const photos: Record<string, string> = { 'my-dung': myDung, 'ngoc-huu': ngocHuu, 'quynh-giao': quynhGiao, 'yen-nhi': yenNhi, 'thu-huyen': thuHuyen, 'hoang-nam': hoangNam }
+const photos: Record<string, string> = { 'my-dung': myDung, 'ngoc-huu': ngocHuu, 'quynh-giao': quynhGiao, 'yen-nhi': yenNhi, 'thu-huyen': thuHuyen }
 const AUTOPLAY_MS = 5000
 // Vị trí ngang của thẻ theo khoảng cách tới thẻ giữa, tính bằng bội số chiều rộng thẻ
 const SHIFT = [0, 1.07, 2]

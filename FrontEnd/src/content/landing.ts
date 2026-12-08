@@ -170,8 +170,7 @@ export const team = {
     { id: 'ngoc-huu', name: 'Ngọc Hữu', role: 'Chief Operating Officer', area: 'Vận hành' },
     { id: 'quynh-giao', name: 'Quỳnh Giao', role: 'Chief Financial Officer', area: 'Tài chính' },
     { id: 'yen-nhi', name: 'Yến Nhi', role: 'Chief Marketing Officer', area: 'Marketing' },
-    { id: 'thu-huyen', name: 'Thu Huyền', role: 'Chief Technology Officer', area: 'Công nghệ' },
-    { id: 'hoang-nam', name: 'Hoàng Nam', role: 'Chief AI Officer', area: 'Trí tuệ nhân tạo' }
+    { id: 'thu-huyen', name: 'Thu Huyền', role: 'Chief Technology Officer', area: 'Công nghệ' }
   ]
 }
 
