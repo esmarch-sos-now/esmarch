@@ -154,15 +154,21 @@ function SessionsCard() {
   const router = useRouter();
   const logout = useLogout();
   const [which, setWhich] = useState<"one" | "all" | null>(null);
+  const [failed, setFailed] = useState(false);
 
   async function signOut(everywhere: boolean) {
     setWhich(everywhere ? "all" : "one");
+    setFailed(false);
     try {
       await logout.trigger({ everywhere });
-    } finally {
-      router.replace(LOGIN_PATH);
-      router.refresh();
+    } catch {
+      // Not even this browser's session could be cleared: stay here and say so rather than pretend.
+      setWhich(null);
+      setFailed(true);
+      return;
     }
+    router.replace(LOGIN_PATH);
+    router.refresh();
   }
 
   return (
@@ -170,6 +176,11 @@ function SessionsCard() {
       <CardHeader>
         <CardTitle className="text-xl font-bold text-ink">{copy.sessions}</CardTitle>
       </CardHeader>
+      {failed && (
+        <CardContent>
+          <FormAlert error={authCopy.nav.logoutFailed} />
+        </CardContent>
+      )}
       <CardFooter className="flex-wrap gap-3">
         <Button size="lg" className={submitClass} onClick={() => signOut(false)} disabled={logout.isMutating}>
           {which === "one" ? <Spinner data-icon="inline-start" /> : <LogOut data-icon="inline-start" />}

@@ -50,7 +50,7 @@ export type Course = {
 };
 
 export type CourseOverview = {
-  responderName: string;
+  responderName: string | null;
   responderSkills: string[];
   courses: Course[];
   completedCourses: CompletedCourse[];

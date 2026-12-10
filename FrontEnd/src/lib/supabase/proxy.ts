@@ -1,11 +1,11 @@
 // Supabase session refresh for src/proxy.ts, from the official Supabase Next.js SSR guide
 // (https://supabase.com/docs/guides/auth/server-side/nextjs, installed via `shadcn add @supabase/supabase-client-nextjs`).
 // Changes from the stock helper: only SOS NOW's protected pages redirect to its own login page, admin accounts are
-// kept inside /admin, and the cache headers @supabase/ssr hands to setAll are applied so no CDN caches a response
-// that sets session cookies.
+// kept inside /admin, signed-in users skip the login/register pages, and the cache headers @supabase/ssr hands to
+// setAll are applied so no CDN caches a response that sets session cookies.
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
-import { ADMIN_PATH, isAdminPath, isProtected, loginUrl } from '@/lib/auth/paths'
+import { ADMIN_PATH, AFTER_LOGIN_PATH, isAdminPath, isProtected, isSignInPath, loginUrl, safeNext } from '@/lib/auth/paths'
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -47,24 +47,32 @@ export async function updateSession(request: NextRequest) {
   const { data } = await supabase.auth.getClaims()
   const user = data?.claims
 
-  if (!user && isProtected(request.nextUrl.pathname)) {
-    // no user: send them to the login page and back here afterwards. The redirect carries over any cookies
-    // (e.g. a cleared session) and cache headers set above, as the guide requires for a new response object.
-    const url = new URL(loginUrl(request.nextUrl.pathname + request.nextUrl.search), request.url)
-    const redirect = NextResponse.redirect(url)
+  // A redirect is a new response object: it carries over any cookies (e.g. a refreshed or cleared session) and cache
+  // headers set above, as the guide requires.
+  const redirectTo = (path: string) => {
+    const redirect = NextResponse.redirect(new URL(path, request.url))
     supabaseResponse.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie))
     Object.entries(cacheHeaders).forEach(([key, value]) => redirect.headers.set(key, value))
     return redirect
   }
 
+  const pathname = request.nextUrl.pathname
+  if (!user && isProtected(pathname)) {
+    // no user: send them to the login page and back here afterwards.
+    return redirectTo(loginUrl(pathname + request.nextUrl.search))
+  }
+
   // Admin accounts only manage: every user-facing page sends them to the admin area. The role is the backend's copy in
   // app_metadata (only the service key writes it); it only routes pages; the backend checks the role on every call.
-  const pathname = request.nextUrl.pathname
   if (user?.app_metadata?.role === 'ADMIN' && !isAdminPath(pathname) && !pathname.startsWith('/api/')) {
-    const redirect = NextResponse.redirect(new URL(ADMIN_PATH, request.url))
-    supabaseResponse.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie))
-    Object.entries(cacheHeaders).forEach(([key, value]) => redirect.headers.set(key, value))
-    return redirect
+    return redirectTo(ADMIN_PATH)
+  }
+
+  // Already signed in: the login and register pages have nothing to do, go straight on to where they were heading.
+  if (user && isSignInPath(pathname)) {
+    const next = safeNext(request.nextUrl.searchParams.get('next'))
+    // ?next= pointing back at a sign-in page would loop
+    return redirectTo(isSignInPath(new URL(next, request.url).pathname) ? AFTER_LOGIN_PATH : next)
   }
 
   // IMPORTANT: You *must* return the supabaseResponse object as it is.

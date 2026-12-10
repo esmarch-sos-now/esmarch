@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlmodel import Session
 
 from app.core.db import get_session
@@ -30,13 +30,20 @@ def watch(course_id: str, lesson_id: str, report: WatchReport, user: CurrentUser
 
 
 @router.get("/{course_id}/lessons/{lesson_id}/quiz", response_model=QuizView)
-def new_quiz(course_id: str, lesson_id: str, user: CurrentUser, session: Db) -> QuizView:
-    """A new random set of questions for the lesson, generated from the first-aid spreadsheet. 403 until the video of
-    a lesson not yet passed has been watched."""
-    return course_service.new_quiz(session, user, course_id, lesson_id)
+def new_quiz(
+    course_id: str,
+    lesson_id: str,
+    user: CurrentUser,
+    session: Db,
+    previous: Annotated[str | None, Query(max_length=1000)] = None,
+) -> QuizView:
+    """A new random set of questions for the lesson, generated from its video question pool. `previous` is the token of
+    the learner's last quiz of the lesson: its questions are avoided. 403 until the video of a lesson not yet passed has
+    been watched."""
+    return course_service.new_quiz(session, user, course_id, lesson_id, previous)
 
 
 @router.post("/{course_id}/lessons/{lesson_id}/quiz", response_model=QuizResult)
 def quiz(course_id: str, lesson_id: str, submission: QuizSubmission, user: CurrentUser, session: Db) -> QuizResult:
-    """Grade the quiz issued with `token` and record the lesson as completed when every answer is correct."""
+    """Grade the quiz issued with `token` and record the lesson as completed when enough answers are correct."""
     return course_service.submit_quiz(session, user, course_id, lesson_id, submission.token, submission.answers)

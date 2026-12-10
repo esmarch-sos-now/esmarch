@@ -6,12 +6,13 @@ rows are upserted when a lesson quiz is passed; a course is complete when every 
 also part of the responder's profile (`completed_courses`, used by `/api/support/me` and the requester's view of the
 responder).
 
-Quizzes are generated per attempt from the spreadsheet question bank (`quiz.py`). Attempts are not stored: `new_quiz`
-signs (user, course, lesson, nonce, bank version, expiry) into a token, and `submit_quiz` verifies it and regenerates
-the same questions to grade them. The seed is derived from the nonce with the server secret, so the answer key cannot be
-computed from the token. A token is graded once (the graded nonce is a row in `course_quiz_attempts`, so this holds
-across serverless instances), expires after QUIZ_TOKEN_TTL_SECONDS, and a token from an older version of the
-spreadsheet gets 409.
+Quizzes are generated per attempt from the lesson's video question pool (`quiz.py`). Attempts are not stored:
+`new_quiz` signs (user, course, lesson, nonce, pool version, expiry, items to avoid) into a token, and `submit_quiz`
+verifies it and regenerates the same questions to grade them. The seed is derived from the nonce with the server secret,
+so the answer key cannot be computed from the token. A token is graded once (the graded nonce is a row in
+`course_quiz_attempts`, so this holds across serverless instances), expires after QUIZ_TOKEN_TTL_SECONDS, and a token
+from an older version of the pool gets 409. `new_quiz` takes the previous token of the lesson, if any, and avoids the
+items it asked, so a new attempt brings different questions. PASS_SCORE correct answers out of QUIZ_SIZE pass.
 
 The quiz of a lesson not yet passed only opens once its video has been watched: the player reports how far it got
 (`watch`), and the server lets that grow by no more than the real time between two reports, so the video has to
@@ -29,7 +30,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import Session, col, select
 
@@ -50,8 +51,7 @@ from app.modules.courses.content import (
     Lesson,
 )
 from app.modules.courses.models import CourseProgress, CourseQuizAttempt, LessonWatch
-from app.modules.courses.question_bank import QuestionBank, QuestionBankError, load_bank
-from app.modules.courses.quiz import QUIZ_SIZE, GeneratedQuestion, generate_quiz
+from app.modules.courses.quiz import PASS_SCORE, QUIZ_SIZE, GeneratedQuestion, generate_quiz, pool_version
 from app.modules.courses.schemas import (
     CompletedCourseView,
     CourseOverview,
@@ -105,14 +105,6 @@ def _required_seconds(lesson: Lesson) -> int:
     return math.ceil(lesson.video.seconds * WATCH_REQUIRED)
 
 
-def _bank() -> QuestionBank:
-    try:
-        return load_bank(get_settings().course_question_bank_file)
-    except QuestionBankError as exc:
-        log.warning("Course question bank unavailable: %s", exc)
-        raise error(503, "Chưa tải được bộ câu hỏi sơ cứu.") from exc
-
-
 def _mac(purpose: str, message: str) -> bytes:
     # Without a configured secret (local dev), a random per-process key: tokens then only last as long as the process.
     key = (get_settings().course_quiz_key or _FALLBACK_KEY).encode()
@@ -124,8 +116,9 @@ class QuizTicket:
     """The verified content of a quiz token."""
 
     nonce: str
-    version: str  # question bank version the quiz was generated from
+    version: str  # question pool version the quiz was generated from
     expires_at: int  # Unix seconds
+    avoid: frozenset[str] = frozenset()  # pool items of the previous attempt, asked only when no others are left
 
     @property
     def seed(self) -> int:
@@ -133,29 +126,39 @@ class QuizTicket:
         return int.from_bytes(_mac("seed", self.nonce)[:8], "big")
 
 
-def _token(user_id: str, course_id: str, lesson_id: str, version: str) -> tuple[str, QuizTicket]:
+def _token(user_id: str, course_id: str, lesson_id: str, avoid: frozenset[str]) -> tuple[str, QuizTicket]:
     ticket = QuizTicket(
         nonce=secrets.token_urlsafe(16),
-        version=version,
+        version=pool_version(),
         expires_at=int(clock.now().timestamp()) + QUIZ_TOKEN_TTL_SECONDS,
+        avoid=avoid,
     )
-    payload = "|".join((user_id, course_id, lesson_id, ticket.nonce, ticket.version, str(ticket.expires_at)))
+    avoided = ",".join(sorted(avoid))
+    payload = "|".join((user_id, course_id, lesson_id, ticket.nonce, ticket.version, str(ticket.expires_at), avoided))
     encoded = base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
     return f"{encoded}.{_mac('sign', payload).hex()}", ticket
 
 
-def _read_token(token: str, user_id: str, course_id: str, lesson_id: str) -> QuizTicket:
-    """The ticket of a token issued to this user for this lesson: 400 when invalid, 409 when expired."""
-    ticket = None
+def _decode_token(token: str, user_id: str, course_id: str, lesson_id: str) -> QuizTicket | None:
+    """The ticket of a token issued to this user for this lesson, expired or not; None when invalid."""
     try:
         encoded, signature = token.split(".", 1)
         payload = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
-        if hmac.compare_digest(signature.encode(), _mac("sign", payload).hex().encode()):
-            owner, course, lesson, nonce, version, expires_at = payload.split("|")
-            if (owner, course, lesson) == (user_id, course_id, lesson_id):
-                ticket = QuizTicket(nonce=nonce, version=version, expires_at=int(expires_at))
+        if not hmac.compare_digest(signature.encode(), _mac("sign", payload).hex().encode()):
+            return None
+        owner, course, lesson, nonce, version, expires_at, avoid = payload.split("|")
+        if (owner, course, lesson) != (user_id, course_id, lesson_id):
+            return None
+        return QuizTicket(
+            nonce=nonce, version=version, expires_at=int(expires_at), avoid=frozenset(filter(None, avoid.split(",")))
+        )
     except ValueError:  # malformed: bad base64 or UTF-8 (both ValueError), wrong field count
-        pass
+        return None
+
+
+def _read_token(token: str, user_id: str, course_id: str, lesson_id: str) -> QuizTicket:
+    """The ticket of a token issued to this user for this lesson: 400 when invalid, 409 when expired."""
+    ticket = _decode_token(token, user_id, course_id, lesson_id)
     if ticket is None:
         raise error(400, "Invalid quiz token.")
     if clock.now().timestamp() >= ticket.expires_at:
@@ -262,6 +265,15 @@ class CourseService:
         """Courses whose every lesson the user has passed, oldest completion first. No responder check."""
         return self._finished_courses(self._progress(session, user_id))
 
+    def completed_courses_for(self, session: Session, user_ids: list[str]) -> dict[str, list[CompletedCourseView]]:
+        """`completed_courses` of many users in one query (users with none are missing)."""
+        if not user_ids:
+            return {}
+        done: dict[str, dict[str, dict[str, CourseProgress]]] = {}
+        for row in session.exec(select(CourseProgress).where(col(CourseProgress.user_id).in_(user_ids))).all():
+            done.setdefault(row.user_id, {}).setdefault(row.course_id, {})[row.lesson_id] = row
+        return {user_id: self._finished_courses(progress) for user_id, progress in done.items()}
+
     def _finished_courses(self, done: dict[str, dict[str, CourseProgress]]) -> list[CompletedCourseView]:
         finished = [
             (at, course) for course in COURSES if (at := _finished_at(course, done.get(course.id, {}))) is not None
@@ -315,10 +327,15 @@ class CourseService:
         key = f"{user.id}:{lesson.id}"
         now = clock.now()
         row = session.get(LessonWatch, key)
+        elapsed = 0.0
         if row is None:
-            row = LessonWatch(id=key, user_id=user.id, lesson_id=lesson.id, seconds=0, reported_at=now)
-            session.add(row)
-            elapsed = 0.0
+            # Two first reports at once (two tabs) must not both fail on the primary key: one inserts, both continue.
+            session.exec(
+                insert(LessonWatch)  # type: ignore[call-overload]
+                .values(id=key, user_id=user.id, lesson_id=lesson.id, seconds=0, reported_at=now, failed_quizzes=0)
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+            row = session.get_one(LessonWatch, key)
         else:
             elapsed = max(0.0, (now - row.reported_at).total_seconds())
         allowed = row.seconds + min(elapsed, WATCH_MAX_GAP_SECONDS)
@@ -341,20 +358,29 @@ class CourseService:
             raise error(403, "Hãy xem hết video của bài học trước khi làm bài kiểm tra.")
         return progress, watch
 
-    def _questions(self, bank: QuestionBank, lesson: Lesson, seed: int) -> list[GeneratedQuestion]:
-        questions = generate_quiz(bank, lesson.id, lesson.bank_topics, seed)
-        if len(questions) < QUIZ_SIZE:  # the sheet lost the lesson's rows: a shorter quiz must not pass the lesson
-            log.warning("Lesson %s: %d of %d questions from the question bank", lesson.id, len(questions), QUIZ_SIZE)
+    def _questions(self, lesson: Lesson, ticket: QuizTicket) -> list[GeneratedQuestion]:
+        questions = generate_quiz(lesson.id, ticket.seed, ticket.avoid)
+        if len(questions) < QUIZ_SIZE:  # the lesson has no pool (or too small a one): a short quiz must not pass it
+            log.warning("Lesson %s: %d of %d questions in its pool", lesson.id, len(questions), QUIZ_SIZE)
             raise error(503, "Chưa có câu hỏi cho bài học này.")
         return questions
 
-    def new_quiz(self, session: Session, user: AuthUser, course_id: str, lesson_id: str) -> QuizView:
+    def _asked_before(self, user_id: str, course_id: str, lesson: Lesson, previous: str | None) -> frozenset[str]:
+        """Pool items of the previous attempt, from its token (graded or not, expired or not). A token that is invalid
+        or from an older pool is ignored: it only steers which questions come next."""
+        ticket = _decode_token(previous, user_id, course_id, lesson.id) if previous else None
+        if ticket is None or ticket.version != pool_version():
+            return frozenset()
+        return frozenset(question.key for question in generate_quiz(lesson.id, ticket.seed, ticket.avoid))
+
+    def new_quiz(
+        self, session: Session, user: AuthUser, course_id: str, lesson_id: str, previous: str | None = None
+    ) -> QuizView:
         course = self._course(course_id)
         lesson = self._lesson(course, lesson_id)
         self._open_quiz(session, user.id, lesson)
-        bank = _bank()
-        token, ticket = _token(user.id, course.id, lesson.id, bank.version)
-        questions = self._questions(bank, lesson, ticket.seed)
+        token, ticket = _token(user.id, course.id, lesson.id, self._asked_before(user.id, course.id, lesson, previous))
+        questions = self._questions(lesson, ticket)
         return QuizView(
             token=token,
             questions=[QuizQuestionView(id=q.id, question=q.question, options=list(q.options)) for q in questions],
@@ -367,10 +393,9 @@ class CourseService:
         lesson = self._lesson(course, lesson_id)
         ticket = _read_token(token, user.id, course.id, lesson.id)
         progress, watch = self._open_quiz(session, user.id, lesson)  # a reset since the quiz was issued closes it
-        bank = _bank()
-        if ticket.version != bank.version:
+        if ticket.version != pool_version():
             raise error(409, "Bộ câu hỏi vừa được cập nhật. Hãy làm bộ câu hỏi mới.")
-        quiz = self._questions(bank, lesson, ticket.seed)
+        quiz = self._questions(lesson, ticket)
         require(len(answers) == len(quiz), "Answer every question before submitting.")
         for answer, question in zip(answers, quiz, strict=True):
             require(0 <= answer < len(question.options), "Invalid answer.")
@@ -380,7 +405,7 @@ class CourseService:
 
         correct = [answer == question.answer for answer, question in zip(answers, quiz, strict=True)]
         correct_count = sum(correct)
-        passed = correct_count == len(quiz)
+        passed = correct_count >= PASS_SCORE
         # A failed quiz says which answers were wrong, not the right ones: those would make the next try a lookup.
         results = [
             QuizAnswerResult(
@@ -407,21 +432,22 @@ class CourseService:
             session.commit()
 
         if passed:
-            key = f"{user.id}:{lesson.id}"
-            if progress is None:
-                session.add(
-                    CourseProgress(
-                        id=key,
-                        user_id=user.id,
-                        course_id=course.id,
-                        lesson_id=lesson.id,
-                        quiz_score=correct_count,
-                        completed_at=clock.now(),
-                    )
+            # One statement, so two passes at once (two tabs) cannot both insert. Keep the first completion date:
+            # redoing a lesson must not move the course's completion date; only the best score is kept.
+            upsert = insert(CourseProgress).values(  # type: ignore[call-overload]
+                id=f"{user.id}:{lesson.id}",
+                user_id=user.id,
+                course_id=course.id,
+                lesson_id=lesson.id,
+                quiz_score=correct_count,
+                completed_at=clock.now(),
+            )
+            score = col(CourseProgress.quiz_score)
+            session.exec(
+                upsert.on_conflict_do_update(
+                    index_elements=["id"], set_={"quiz_score": func.greatest(score, upsert.excluded.quiz_score)}
                 )
-            else:
-                # Keep the first completion date: redoing a lesson must not move the course's completion date.
-                progress.quiz_score = max(progress.quiz_score, correct_count)
+            )
             session.commit()
 
         return QuizResult(

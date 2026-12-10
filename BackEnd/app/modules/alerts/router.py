@@ -5,12 +5,14 @@ from app.core import clock
 from app.core.db import get_session
 from app.modules.alerts.models import SosAlert
 from app.modules.alerts.schemas import AlertIn, AlertOut
+from app.modules.auth.deps import AdminUser, require_auth_configured
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts (legacy SOS Bump, stores location)"])
 
 
-@router.get("", response_model=list[AlertOut])
-def latest(session: Session = Depends(get_session)):
+@router.get("", response_model=list[AlertOut], dependencies=[Depends(require_auth_configured)])
+def latest(_: AdminUser, session: Session = Depends(get_session)):
+    """The latest alerts with their exact location: signed-in ADMIN accounts only."""
     return session.exec(select(SosAlert).order_by(desc(SosAlert.created_at)).limit(20)).all()
 
 

@@ -13,7 +13,10 @@ def client_ip(request: Request, header: str) -> str:
 
 
 class IpRateLimiter:
-    """Fixed-window per-IP counter with bounded memory. Per-process; use a gateway for multi-instance."""
+    """Fixed-window per-IP counter with bounded memory. Per-process; use a gateway for multi-instance.
+
+    At `max_clients` the entry whose window started first is evicted for a new IP: refusing new IPs instead would let
+    a burst of addresses lock everyone else out."""
 
     def __init__(
         self,
@@ -37,8 +40,10 @@ class IpRateLimiter:
                 self._last_sweep = now
             bucket = self._clients.get(ip)
             if bucket is None or now - bucket[0] >= self.window:
-                if bucket is None and len(self._clients) >= self.max_clients:
-                    return False
+                # (Re)inserted at the end: the dict stays ordered by window start, oldest first.
+                self._clients.pop(ip, None)
+                while len(self._clients) >= self.max_clients:
+                    del self._clients[next(iter(self._clients))]
                 bucket = [now, 0]
                 self._clients[ip] = bucket
             if bucket[1] >= self.requests:

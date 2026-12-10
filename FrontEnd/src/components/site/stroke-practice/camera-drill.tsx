@@ -1,9 +1,10 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { Check, CircleCheck, CircleHelp, CircleMinus, Hand, Mic, RotateCcw, Smile, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { strokePractice } from '@/content/stroke-practice'
-import { PoseOutline, PoseThumb, type GuideId } from './pose-frames'
+import { PoseOutline, type GuideId } from './pose-frames'
 import {
   FACE_MIN_SAMPLES,
   FACE_UNEVEN_RATIO,
@@ -15,6 +16,7 @@ import {
   summarizeDrill,
   buildReport,
   type ArmSample,
+  type DrillReport,
   type DrillSummary,
   type GestureVerdict,
   type SpeechVerdict
@@ -129,10 +131,61 @@ function failureCopy(error: unknown) {
   return camera.genericError
 }
 
-function verdictTone(value: string) {
-  if (value === 'even' || value === 'heard') return 'text-[#1f7a4d]'
-  if (value === 'uneven') return 'text-brand'
-  return 'text-[#8a5a00]'
+type StepState = 'idle' | 'upcoming' | 'active' | 'done'
+type VerdictKind = 'good' | 'warn' | 'unknown'
+
+const STEP_ICONS: Record<GuideId, LucideIcon> = { face: Smile, arms: Hand, speech: Mic }
+const OUTCOME_ICONS: Record<VerdictKind, LucideIcon> = { good: Check, warn: TriangleAlert, unknown: CircleHelp }
+
+function verdictKind(value: string): VerdictKind {
+  if (value === 'even' || value === 'heard') return 'good'
+  if (value === 'uneven') return 'warn'
+  return 'unknown'
+}
+
+const BADGE_TONES: Record<VerdictKind, string> = {
+  good: 'bg-[#e3f4ea] text-[#1f7a4d]',
+  warn: 'bg-brand-soft text-brand-dark ring-1 ring-[#f3c3b8]',
+  unknown: 'bg-[#fff1cc] text-[#7a4f00]'
+}
+
+function ResultRow({ id, label, kind, badge, detail, skipped }: { id: GuideId; label: string; kind: VerdictKind; badge: string; detail: string; skipped?: boolean }) {
+  const Icon = STEP_ICONS[id]
+  const BadgeIcon = kind === 'good' ? CircleCheck : kind === 'warn' ? TriangleAlert : skipped ? CircleMinus : CircleHelp
+  return (
+    <li className="flex items-start gap-3 rounded-2xl bg-paper px-3.5 py-3 ring-1 ring-[rgb(42_41_41/.06)]">
+      <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#faf6f4] text-ink">
+        <Icon className="size-5" strokeWidth={2.25} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <strong className="text-[15px] font-extrabold text-ink">{label}</strong>
+          <em className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs leading-none font-bold not-italic', BADGE_TONES[kind])}>
+            <BadgeIcon aria-hidden="true" className="size-3.5" strokeWidth={2.5} />
+            {badge}
+          </em>
+        </div>
+        <p className="mt-1 text-sm leading-normal text-muted-foreground">{detail}</p>
+      </div>
+    </li>
+  )
+}
+
+function ReportIcon({ tone }: { tone: DrillReport['tone'] }) {
+  const Icon = tone === 'clear' ? CircleCheck : tone === 'attention' ? TriangleAlert : CircleHelp
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'grid size-11 shrink-0 place-items-center rounded-2xl',
+        tone === 'clear' && 'bg-[#1f7a4d] text-white',
+        tone === 'attention' && 'bg-brand text-white',
+        tone === 'incomplete' && 'bg-brand-yellow text-ink',
+      )}
+    >
+      <Icon className="size-5.5" strokeWidth={2.5} />
+    </span>
+  )
 }
 
 export default function CameraDrill({ onComplete }: { onComplete?: (result: DrillResult) => void }) {
@@ -207,7 +260,7 @@ export default function CameraDrill({ onComplete }: { onComplete?: (result: Dril
         try {
           onFrame(stamp)
         } catch {
-          // Bỏ qua khung hình model không đọc được.
+          // Skip frames the model cannot read.
         }
       }
     }
@@ -265,13 +318,26 @@ export default function CameraDrill({ onComplete }: { onComplete?: (result: Dril
     try {
       const video = videoRef.current
       if (!video) throw new Error('missing video')
-      const [stream, loaded] = await Promise.all([openCamera(), loadModels()])
+      // allSettled, not all: when one side fails the other may already hold the camera or the models, which are released
+      // here instead of leaking (the camera light would stay on).
+      const [opened, ready] = await Promise.allSettled([openCamera(), loadModels()])
+      const release = () => {
+        if (opened.status === 'fulfilled') opened.value.getTracks().forEach((track) => track.stop())
+        if (ready.status === 'fulfilled') {
+          ready.value.face.close()
+          ready.value.pose.close()
+        }
+      }
+      if (opened.status === 'rejected' || ready.status === 'rejected') {
+        release()
+        throw opened.status === 'rejected' ? opened.reason : (ready as PromiseRejectedResult).reason
+      }
       if (!alive(id)) {
-        loaded.face.close()
-        loaded.pose.close()
-        stream.getTracks().forEach((track) => track.stop())
+        release()
         return
       }
+      const stream = opened.value
+      const loaded = ready.value
       models = loaded
       video.srcObject = stream
       await video.play()
@@ -340,57 +406,101 @@ export default function CameraDrill({ onComplete }: { onComplete?: (result: Dril
 
   const live = phase === 'preparing' || phase === 'countdown' || phase === 'face' || phase === 'arms' || phase === 'speech'
   const posing = phase === 'countdown' || phase === 'face' || phase === 'arms' || phase === 'speech'
+  const sampling = phase === 'face' || phase === 'arms' || phase === 'speech'
   const outline = posing && guide ? guide : preview
   const canPick = phase === 'idle' || phase === 'done' || phase === 'error'
   const frameIndex = camera.frames.findIndex((frame) => frame.id === outline)
+  const activeIndex = posing && guide ? camera.frames.findIndex((frame) => frame.id === guide) : -1
   const report = result && phase === 'done' ? buildReport(result.face, result.arms) : null
+  const StepIcon = STEP_ICONS[outline]
+
+  const stepState = (index: number): StepState => {
+    if (posing) return index < activeIndex ? 'done' : index === activeIndex ? 'active' : 'upcoming'
+    if (phase === 'preparing') return 'upcoming'
+    return 'idle'
+  }
+
+  const outcomeOf = (id: GuideId) => (result && phase === 'done' ? verdictKind(id === 'speech' ? result.speech : result[id]) : null)
 
   return (
     <section className="mt-10" aria-labelledby="practice-camera" aria-busy={live}>
       <h2 id="practice-camera" className="text-[clamp(22px,3vw,28px)] leading-tight font-extrabold text-ink">{camera.title}</h2>
       <p className="mt-2 max-w-160 text-base leading-[1.6] text-muted-foreground">{camera.intro}</p>
 
-      <div className={`practice-stage${live ? ' is-live' : ''}`}>
+      <div className={cn('practice-stage', live && 'is-live', sampling && 'is-sampling')}>
         <video ref={videoRef} playsInline muted autoPlay hidden={!live} />
         <div className="practice-canvas">
-          <PoseOutline id={outline} />
-          {posing ? (
-            <div className="practice-thumb">
-              <PoseThumb id={outline} />
+          <div className="practice-brackets" aria-hidden="true"><i /><i /><i /><i /></div>
+          <PoseOutline key={outline} id={outline} />
+          <p className="practice-step">
+            <StepIcon aria-hidden="true" />
+            <span>{frameIndex + 1}/{camera.frames.length} · {camera.frames[frameIndex]?.title}</span>
+          </p>
+          {phase === 'countdown' ? (
+            <div className="practice-count" aria-hidden="true">
+              <svg viewBox="0 0 80 80">
+                <circle className="practice-count-track" cx="40" cy="40" r="35" />
+                <circle key={count} className="practice-count-arc" cx="40" cy="40" r="35" pathLength={100} />
+              </svg>
+              <span key={count}>{count}</span>
             </div>
           ) : null}
-          <p className="practice-step">{frameIndex + 1}/{camera.frames.length} · {camera.frames[frameIndex]?.title}</p>
-          {phase === 'countdown' ? <div className="practice-count" aria-hidden="true">{count}</div> : null}
           {posing ? (
             <div className="practice-caption">
               <strong>{prompt}</strong>
-              {phase !== 'countdown' ? <span>{camera.remain(remain)}</span> : null}
+              {sampling ? (
+                <>
+                  <span className="practice-progress" aria-hidden="true">
+                    <i key={phase} style={{ animationDuration: `${SAMPLE_MS}ms` }} />
+                  </span>
+                  <span className="practice-remain">
+                    {phase === 'speech' ? <><Mic aria-hidden="true" />{camera.listening} · </> : null}
+                    {camera.remain(remain)}
+                  </span>
+                </>
+              ) : null}
             </div>
           ) : null}
-          {phase === 'preparing' ? <p className="practice-wait">{status}</p> : null}
+          {phase === 'preparing' ? (
+            <p className="practice-wait">
+              <i aria-hidden="true" />
+              {status}
+            </p>
+          ) : null}
         </div>
         <div className="practice-deck">
           {canPick ? (
             <button type="button" className="practice-shutter" onClick={start} aria-label={phase === 'idle' ? camera.start : camera.again}>
-              <i aria-hidden="true" />
-              <em>{phase === 'idle' ? 'Bắt đầu' : camera.again}</em>
+              <i aria-hidden="true">{phase === 'idle' ? null : <RotateCcw />}</i>
+              <em>{phase === 'idle' ? camera.shutter : camera.again}</em>
             </button>
           ) : null}
-          <div className="practice-strip">
-            {camera.frames.map((frame) => (
-              <button
-                key={frame.id}
-                type="button"
-                className={outline === frame.id ? 'is-active' : undefined}
-                aria-pressed={outline === frame.id}
-                disabled={!canPick}
-                onClick={() => setPreview(frame.id)}
-              >
-                <PoseThumb id={frame.id} />
-                <span>{frame.title}</span>
-              </button>
-            ))}
-          </div>
+          <ol className="practice-steps" aria-label={camera.stepsLabel}>
+            {camera.frames.map((frame, index) => {
+              const state = stepState(index)
+              const outcome = outcomeOf(frame.id)
+              const selected = canPick && outline === frame.id
+              const Icon = STEP_ICONS[frame.id]
+              const Mark = outcome ? OUTCOME_ICONS[outcome] : state === 'done' ? Check : Icon
+              return (
+                <li key={frame.id} className={cn('practice-chip', `is-${state}`, outcome && `is-${outcome}`, selected && 'is-selected')}>
+                  <button
+                    type="button"
+                    aria-pressed={outline === frame.id}
+                    disabled={!canPick}
+                    onClick={() => setPreview(frame.id)}
+                  >
+                    <span className="practice-chip-dot">
+                      <Mark aria-hidden="true" />
+                      <b aria-hidden="true">{frame.letter}</b>
+                    </span>
+                    <span className="practice-chip-label">{frame.title}</span>
+                    {state === 'idle' ? (selected ? <span className="sr-only">, {camera.stepState.selected}</span> : null) : <span className="sr-only">, {camera.stepState[state]}</span>}
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
         </div>
       </div>
 
@@ -398,32 +508,25 @@ export default function CameraDrill({ onComplete }: { onComplete?: (result: Dril
 
       {report && result ? (
         <div className={cn(
-          'mx-auto mt-4 max-w-160 rounded-2xl border border-line bg-paper p-4.5',
-          report.tone === 'attention' && 'border-brand bg-brand-soft',
-          report.tone === 'incomplete' && 'border-[#e6d3a1] bg-[#fffdf8]',
-          report.tone === 'clear' && 'border-[#1f7a4d] bg-[#f3faf6]',
+          'mx-auto mt-5 max-w-160 rounded-3xl border p-5 shadow-[0_14px_36px_rgb(42_41_41/.07)]',
+          report.tone === 'attention' && 'border-[#f3c3b8] bg-brand-soft',
+          report.tone === 'incomplete' && 'border-[#ecdcae] bg-[#fffbf0]',
+          report.tone === 'clear' && 'border-[#bfe3cf] bg-[#f3faf6]',
         )}>
-          <p className="text-[13px] font-bold tracking-[.08em] text-brand uppercase">Kết quả 3 động tác</p>
-          <h3 className="mt-1.5 text-[22px] leading-snug font-extrabold text-ink" aria-live="polite">{report.title}</h3>
-          <p className="mt-2 text-[15px] leading-normal text-ink">{report.body}</p>
-          <ul className="mt-3.5 grid list-none gap-2 p-0">
-            <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 rounded-xl bg-paper px-3.5 py-3">
-              <strong className="text-[15px] font-extrabold text-ink">{camera.steps.face}</strong>
-              <em className={cn('text-[13px] font-bold not-italic', verdictTone(result.face))}>{camera.verdicts[result.face]}</em>
-              <p className="col-span-full text-sm leading-normal text-muted-foreground">{camera.details.face[result.face]}</p>
-            </li>
-            <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 rounded-xl bg-paper px-3.5 py-3">
-              <strong className="text-[15px] font-extrabold text-ink">{camera.steps.arms}</strong>
-              <em className={cn('text-[13px] font-bold not-italic', verdictTone(result.arms))}>{camera.verdicts[result.arms]}</em>
-              <p className="col-span-full text-sm leading-normal text-muted-foreground">{camera.details.arms[result.arms]}</p>
-            </li>
-            <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 rounded-xl bg-paper px-3.5 py-3">
-              <strong className="text-[15px] font-extrabold text-ink">{camera.steps.speech}</strong>
-              <em className={cn('text-[13px] font-bold not-italic', verdictTone(result.speech))}>{camera.speech[result.speech]}</em>
-              <p className="col-span-full text-sm leading-normal text-muted-foreground">{camera.speechDetail[result.speech]}</p>
-            </li>
+          <div className="flex items-start gap-3.5">
+            <ReportIcon tone={report.tone} />
+            <div className="min-w-0">
+              <p className="text-xs font-bold tracking-[.08em] text-brand uppercase">{camera.resultTitle}</p>
+              <h3 className="mt-1 text-[21px] leading-snug font-extrabold text-ink" aria-live="polite">{report.title}</h3>
+            </div>
+          </div>
+          <p className="mt-3 text-[15px] leading-normal text-ink">{report.body}</p>
+          <ul className="mt-4 grid list-none gap-2 p-0">
+            <ResultRow id="face" label={camera.steps.face} kind={verdictKind(result.face)} badge={camera.verdicts[result.face]} detail={camera.details.face[result.face]} />
+            <ResultRow id="arms" label={camera.steps.arms} kind={verdictKind(result.arms)} badge={camera.verdicts[result.arms]} detail={camera.details.arms[result.arms]} />
+            <ResultRow id="speech" label={camera.steps.speech} kind={verdictKind(result.speech)} badge={camera.speech[result.speech]} detail={camera.speechDetail[result.speech]} skipped={result.speech === 'skipped'} />
           </ul>
-          <p className="mt-3 text-[13px] leading-normal font-semibold text-muted-foreground">{camera.note}</p>
+          <p className="mt-3.5 text-[13px] leading-normal font-semibold text-muted-foreground">{camera.note}</p>
         </div>
       ) : null}
     </section>

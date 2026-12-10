@@ -5,7 +5,7 @@ import { SessionProvider } from "@/components/providers/auth-provider";
 import { ACCOUNT_PATH } from "@/lib/auth/paths";
 import { requireUser } from "@/lib/auth/server";
 
-export const metadata: Metadata = { title: "Tài khoản – SOS NOW" };
+export const metadata: Metadata = { title: "Tài khoản – SOS NOW", robots: { index: false } };
 
 // The proxy already redirects visitors without a session; requireUser also covers a revoked or expired one.
 export default async function Page() {

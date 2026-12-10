@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,10 +26,15 @@ class Settings(BaseSettings):
     facilities_data_file: str = "data/seeds/facilities.json"
     guides_data_file: str = "data/seeds/guides.json"  # optional; reviewed content only
     aeds_data_file: str = "data/seeds/aeds.json"  # optional; verified devices only
-    # Lesson quizzes are generated from this spreadsheet (a copy of the team's "Dữ liệu.xlsx"; re-read when it changes).
-    course_question_bank_file: str = "data/courses/question-bank.xlsx"
-    # Signs lesson quiz tokens and seeds their questions. Empty = SUPABASE_SERVICE_KEY (also server-only).
+    # Signs lesson quiz tokens and seeds their questions. Empty = SUPABASE_SERVICE_KEY (also server-only), else a random
+    # key per process. Set it in production so rotating the service key does not invalidate open quizzes.
     course_quiz_secret: str = ""
+    # Keys the HMAC of caller IPs kept for per-IP limits (voice calls, support requests).
+    # Empty = OPENAI_API_KEY (the legacy key; set a dedicated one in production).
+    ip_hash_secret: str = ""
+    # Interactive API docs (/docs, /redoc, /openapi.json). Unset = on, except in a Vercel production deployment.
+    api_docs: bool | None = None
+    vercel_env: str = ""  # set by Vercel: "production", "preview" or "development"
     support_admin_token: str = ""
     # "Tìm kiếm người hỗ trợ": default search radius and request photos (private object storage until it ends).
     # Signed-in users become responders by finishing the courses, applying and being verified by an admin.
@@ -45,6 +50,8 @@ class Settings(BaseSettings):
     support_transcribe_max_bytes: int = Field(default=4_000_000, ge=10_000)  # < 4.5 MB serverless body limit
     support_transcribe_per_ip: int = Field(default=10, ge=1)  # recordings per IP ...
     support_transcribe_window_seconds: float = Field(default=600, gt=0)  # ... in this window
+    # Open (not yet ended) requests one caller IP may hold at once; the global cap stays at MAX_REQUESTS.
+    support_open_requests_per_client: int = Field(default=5, ge=1)
 
     public_api_rate_limit_requests: int = 60
     public_api_rate_limit_window_seconds: float = 60
@@ -91,6 +98,11 @@ class Settings(BaseSettings):
     mail_from: str = "SOS NOW <no-reply@sos-esmarch.com>"
     public_site_url: str = "https://www.sos-esmarch.com"
 
+    @field_validator("api_docs", mode="before")
+    @classmethod
+    def _unset_when_empty(cls, value: object) -> object:
+        return None if value == "" else value
+
     @model_validator(mode="after")
     def _validate(self) -> Settings:
         self.database_url = normalize_database_url(self.database_url)
@@ -114,6 +126,14 @@ class Settings(BaseSettings):
     @property
     def course_quiz_key(self) -> str:
         return self.course_quiz_secret or self.supabase_service_key
+
+    @property
+    def docs_enabled(self) -> bool:
+        return self.api_docs if self.api_docs is not None else self.vercel_env != "production"
+
+    @property
+    def ip_hash_key(self) -> str:
+        return self.ip_hash_secret or self.openai_api_key
 
     @property
     def auth_configured(self) -> bool:

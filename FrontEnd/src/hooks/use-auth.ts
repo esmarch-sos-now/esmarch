@@ -4,7 +4,7 @@
 // Supabase's onAuthStateChange keeps it current (sign-in, sign-out, token refresh, other tabs), and actions that
 // sign in or out also write their result straight into that cache. Phone arguments are E.164 (+84…).
 import { useCallback, useEffect } from "react";
-import useSWR, { useSWRConfig } from "swr";
+import useSWR, { useSWRConfig, type ScopedMutator } from "swr";
 import useSWRMutation from "swr/mutation";
 import { authApi, authFetch, toUser, type User } from "@/lib/auth/client";
 import { createClient } from "@/lib/supabase/client";
@@ -13,17 +13,35 @@ export const SESSION_KEY = "supabase:session";
 
 export type SessionStatus = "loading" | "authenticated" | "unauthenticated";
 
+/**
+ * Drops every cached SWR entry except the session, so nothing fetched for one account shows for the next.
+ * `revalidate` refetches the entries still on screen (another account signed in); after a sign-out they are left
+ * empty, as the page is about to change.
+ */
+function clearAccountData(mutate: ScopedMutator, revalidate: boolean) {
+  void mutate((key) => key !== SESSION_KEY, undefined, { revalidate });
+}
+
 export function useSession() {
+  const { cache, fallback, mutate: mutateAll } = useSWRConfig();
+  const serverUser = fallback?.[SESSION_KEY] as User | null | undefined; // seeded by SessionProvider
   const { data, isLoading, mutate } = useSWR<User | null>(SESSION_KEY, authApi.session, {
     revalidateOnFocus: true,
     shouldRetryOnError: false,
   });
   useEffect(() => {
     const { data: listener } = createClient().auth.onAuthStateChange((_event, session) => {
-      void mutate(toUser(session?.user), { revalidate: false });
+      const next = toUser(session?.user);
+      // The user this page knew (the cache, else the server-rendered one); undefined until either is known.
+      const cached = cache.get(SESSION_KEY)?.data as User | null | undefined;
+      const previous = cached === undefined ? serverUser : cached;
+      if (previous !== undefined && (previous?.id ?? null) !== (next?.id ?? null)) {
+        clearAccountData(mutateAll, next !== null); // signed out, or another account signed in (e.g. in another tab)
+      }
+      void mutate(next, { revalidate: false });
     });
     return () => listener.subscription.unsubscribe();
-  }, [mutate]);
+  }, [cache, serverUser, mutate, mutateAll]);
   const user = data ?? null;
   const status: SessionStatus = data === undefined && isLoading ? "loading" : user ? "authenticated" : "unauthenticated";
   return { user, status, mutate };
@@ -66,8 +84,15 @@ export const useChangePassword = () =>
 export const useUpdateProfile = () =>
   useSessionMutation((arg: { displayName: string | null }) => authApi.updateProfile(arg.displayName));
 
-export const useLogout = () =>
-  useSessionMutation((arg: { everywhere: boolean }) => authApi.logout(arg.everywhere).then(() => null));
+/** Signs out and drops the account's cached data; rejects only when even this browser's session could not be cleared. */
+export function useLogout() {
+  const { mutate } = useSWRConfig();
+  return useSessionMutation(async (arg: { everywhere: boolean }) => {
+    await authApi.logout(arg.everywhere);
+    clearAccountData(mutate, false);
+    return null;
+  });
+}
 
 export const useResendSignupCode = () =>
   useAction("auth:resend-signup-code", (arg: { phone: string }) => authApi.resendSignupCode(arg.phone));

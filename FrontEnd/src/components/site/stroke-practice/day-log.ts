@@ -72,8 +72,9 @@ export function streakEnding(log: DayLog, today: Date) {
 }
 
 export function previousEntry(log: DayLog, todayKey: string) {
-  return Object.keys(log)
+  const earlier = Object.keys(log)
     .filter((key) => key < todayKey)
     .sort()
-    .at(-1)
+  // Not .at(-1): it is missing on iOS Safari before 15.4.
+  return earlier[earlier.length - 1]
 }

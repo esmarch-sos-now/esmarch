@@ -19,22 +19,43 @@ export class ApiError extends Error {
   }
 }
 
+/** The browser's own fetch errors ("Failed to fetch", "signal timed out", ...) are English and get shown on screen, so
+ * they are replaced with Vietnamese ones. Not an ApiError on purpose: SWR keeps retrying network failures. */
+export function networkError(cause: unknown): Error {
+  const timedOut = cause instanceof DOMException && cause.name === "TimeoutError";
+  return new Error(
+    timedOut ? "Mạng đang chậm, chưa tải được dữ liệu. Hãy thử lại." : "Không kết nối được mạng. Hãy kiểm tra kết nối rồi thử lại.",
+    { cause },
+  );
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   // A hard timeout also covers slow response bodies. Never log or send these URLs to analytics.
   const timeout = AbortSignal.timeout(8000);
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
-    headers: { Accept: "application/json", ...init.headers },
-    credentials: "omit",
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+      headers: { Accept: "application/json", ...init.headers },
+      credentials: "omit",
+      cache: "no-store",
+    });
+  } catch (cause) {
+    throw networkError(cause);
+  }
   if (!response.ok) {
     const retry = response.headers.get("Retry-After") ?? "";
     const seconds = /^\d+$/.test(retry) ? Number(retry) : Math.ceil((Date.parse(retry) - Date.now()) / 1000);
     throw new ApiError(response.status, response.status === 429 ? Math.min(3600, Math.max(1, seconds || 60)) : 0);
   }
-  return response.json() as Promise<T>;
+  try {
+    return (await response.json()) as T;
+  } catch (cause) {
+    // A body cut off by the timeout or the network; a malformed body counts as a service error.
+    if (cause instanceof SyntaxError) throw new ApiError(502);
+    throw networkError(cause);
+  }
 }
 
 /** Default SWR fetcher: the SWR key is the API path (with query string). */

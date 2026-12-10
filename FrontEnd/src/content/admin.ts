@@ -148,7 +148,8 @@ export const adminCopy = {
   } as Record<string, string>,
   courses: {
     title: 'Quản lý khóa học',
-    lede: 'Cập nhật sau.'
+    // Course content is versioned with the backend code (app/modules/courses/content.py); no editor in the admin yet.
+    lede: 'Nội dung khóa học và câu hỏi kiểm tra hiện được cập nhật cùng phiên bản hệ thống. Chức năng chỉnh sửa khóa học tại đây sẽ có trong bản sau.'
   },
   account: {
     title: 'Tài khoản của tôi'

@@ -1,13 +1,13 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUp, Bone, Languages, Mic, Phone, Square, UserRound, Users, Wind, type LucideIcon } from "lucide-react";
 import AppNav from "@/components/site/app-nav";
 import { Page } from "@/components/site/primitives";
 import { situationScreen as s } from "@/content/app";
-import { guideForText, guides3d } from "@/content/guides3d";
+import { containsPhrase, guideForText, guides3d } from "@/content/guides3d";
 import { cn } from "@/lib/utils";
 import { speechCtor, type BrowserSpeech } from "@/lib/voice/speech";
 
@@ -17,8 +17,9 @@ const ORB =
 const GLOW = "radial-gradient(circle, rgba(255,90,60,.45), rgba(255,158,192,.25) 55%, transparent 72%)";
 
 // Người bất tỉnh hoặc ngừng thở chưa có hướng dẫn đã duyệt: nhắc gọi 115 thay vì mở một hướng dẫn không khớp
-const URGENT_WORDS = ["bất tỉnh", "ngất", "ngừng thở", "không thở", "bat tinh", "ngung tho", "khong tho"];
-const isUrgent = (text: string) => URGENT_WORDS.some((word) => text.toLowerCase().normalize("NFC").includes(word));
+// Whole words only; text typed without diacritics still matches (see containsPhrase).
+const URGENT_WORDS = ["bất tỉnh", "ngất", "ngừng thở", "không thở", "hết thở", "tắt thở"];
+const isUrgent = (text: string) => URGENT_WORDS.some((phrase) => containsPhrase(text, phrase));
 
 type Chip = { label: string; Icon: LucideIcon; href?: string };
 const GUIDE_ICONS: Record<string, LucideIcon> = { "ep-bung": Wind, "gay-xuong-dui": Bone, "xuc-thia": Users };
@@ -42,6 +43,8 @@ export default function SituationScreen() {
   const hour = useHour();
   const [text, setText] = useState("");
   const [notice, setNotice] = useState<Notice>(null);
+  // A guide that also matched an urgent description (e.g. choking and not breathing): offered next to "call 115".
+  const [urgentGuide, setUrgentGuide] = useState<(typeof guides3d)[number] | null>(null);
   const [listening, setListening] = useState(false);
   const speech = useRef<BrowserSpeech | null>(null);
 
@@ -49,12 +52,20 @@ export default function SituationScreen() {
   const greeting =
     hour === null ? "" : hour >= 5 && hour < 12 ? s.greeting.morning : hour >= 12 && hour < 18 ? s.greeting.afternoon : s.greeting.evening;
 
-  // Có hướng dẫn khớp thì mở ngay; người bất tỉnh thì nhắc gọi 115; còn lại gợi ý chọn hoặc hỏi trợ lý
+  // Unconsciousness / not breathing is checked first: prompt to call 115 (plus the matching guide, if any); a matching
+  // guide opens right away; otherwise suggest picking a situation or asking the assistant
   function ask(value: string) {
-    const guide = guideForText(value);
+    const guide = guideForText(value) ?? null;
+    if (isUrgent(value)) {
+      setUrgentGuide(guide);
+      return setNotice("urgent");
+    }
     if (guide) return router.push(guide.path);
-    setNotice(isUrgent(value) ? "urgent" : "notFound");
+    setNotice("notFound");
   }
+
+  // Stop listening when the screen goes away (navigation after a match, or leaving the page).
+  useEffect(() => () => speech.current?.abort(), []);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -118,7 +129,14 @@ export default function SituationScreen() {
                       <Icon aria-hidden="true" /> {label}
                     </Link>
                   ) : (
-                    <button type="button" className={cn(chip, "cursor-pointer")} onClick={() => setNotice("urgent")}>
+                    <button
+                      type="button"
+                      className={cn(chip, "cursor-pointer")}
+                      onClick={() => {
+                        setUrgentGuide(null);
+                        setNotice("urgent");
+                      }}
+                    >
                       <Icon aria-hidden="true" /> {label}
                     </button>
                   )}
@@ -143,7 +161,8 @@ export default function SituationScreen() {
             maxLength={500}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) submit(event);
+              // Enter while an IME is composing (e.g. Telex/VNI) confirms the composition; it must not send.
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) submit(event);
             }}
             placeholder={s.inputPlaceholder}
             aria-label={s.inputPlaceholder}
@@ -189,6 +208,11 @@ export default function SituationScreen() {
               <a href="tel:115" className="inline-flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-bold text-white no-underline hover:bg-brand-dark [&_svg]:size-4">
                 <Phone aria-hidden="true" /> {s.call115}
               </a>
+              {notice === "urgent" && urgentGuide && (
+                <Link href={urgentGuide.path} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-4 py-2 text-sm font-bold text-ink no-underline hover:border-brand hover:text-brand">
+                  {urgentGuide.title}
+                </Link>
+              )}
               {notice !== "urgent" && (
                 <Link href="/app/tro-ly" className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-4 py-2 text-sm font-bold text-ink no-underline hover:border-brand hover:text-brand [&_svg]:size-4">
                   <Mic aria-hidden="true" /> {s.askAssistant}

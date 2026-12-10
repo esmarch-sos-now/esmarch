@@ -3,6 +3,7 @@
 import { appStart } from "@/content/app";
 
 export const LOGIN_PATH = "/dang-nhap";
+export const REGISTER_PATH = "/dang-ky";
 export const ACCOUNT_PATH = "/tai-khoan";
 export const ADMIN_PATH = "/admin";
 /** Where login/register land without an explicit ?next=: the SOS screen, same as the landing "Bắt đầu ngay" button. */
@@ -32,10 +33,27 @@ export const ADMIN_PAGES = {
   account: `${ADMIN_PATH}/tai-khoan`,
 } as const;
 
+/** The login and register pages: a signed-in user is sent on to `?next=` instead (see proxy.ts). */
+export function isSignInPath(pathname: string): boolean {
+  return pathname === LOGIN_PATH || pathname === REGISTER_PATH;
+}
+
+const SAFE_NEXT_BASE = "https://x.invalid";
+// Whitespace, control characters and backslashes: browsers strip or reinterpret them ("/\t/evil.com" becomes
+// "//evil.com"), so any of them rejects the value outright.
+const UNSAFE_CHARS = /[\s\u0000-\u001f\u007f\\]/;
+
 /** Only same-site relative paths are allowed as post-login destinations (no open redirects). */
 export function safeNext(value: string | string[] | null | undefined, fallback = AFTER_LOGIN_PATH): string {
   const next = Array.isArray(value) ? value[0] : value;
-  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : fallback;
+  if (!next || !next.startsWith("/") || next.startsWith("//") || UNSAFE_CHARS.test(next)) return fallback;
+  try {
+    const url = new URL(next, SAFE_NEXT_BASE);
+    if (url.origin !== SAFE_NEXT_BASE) return fallback;
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return fallback;
+  }
 }
 
 export function loginUrl(next: string): string {

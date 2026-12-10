@@ -2,7 +2,7 @@
 
 // Frame of the admin area: its own sidebar (no SOS / assistant / practice links: an admin account only manages)
 // and a slim top bar with the breadcrumb. On phones the sidebar opens as a sheet from the top-bar button.
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { BookOpen, HeartHandshake, LogOut, UserRound, Users } from "lucide-react";
@@ -22,6 +22,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { adminCopy } from "@/content/admin";
+import { authCopy } from "@/content/auth";
 import { useLogout, useSession } from "@/hooks/use-auth";
 import { ADMIN_PAGES, LOGIN_PATH } from "@/lib/auth/paths";
 import { formatPhone } from "@/lib/auth/phone";
@@ -50,8 +51,16 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   const name = user?.displayName || adminCopy.roles.ADMIN;
   const login = user?.phone ? formatPhone(user.phone) : null;
 
+  const [logoutFailed, setLogoutFailed] = useState(false);
+
   async function signOut() {
-    await logout.trigger({ everywhere: false }).catch(() => undefined);
+    setLogoutFailed(false);
+    try {
+      await logout.trigger({ everywhere: false });
+    } catch {
+      setLogoutFailed(true); // not even this browser's session could be cleared: stay here and say so
+      return;
+    }
     router.replace(LOGIN_PATH);
   }
 
@@ -100,6 +109,11 @@ export default function AdminShell({ children }: { children: ReactNode }) {
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
+          {logoutFailed && (
+            <p role="alert" className="px-2 text-xs text-destructive">
+              {authCopy.nav.logoutFailed}
+            </p>
+          )}
           <SidebarSeparator className="mx-0" />
           {user && (
             <div className="flex items-center gap-2 rounded-lg border bg-background px-2 py-2">

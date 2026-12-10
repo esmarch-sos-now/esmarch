@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useLogout, useSendResetCode, useSetNewPassword, useVerifyPhone } from "@/hooks/use-auth";
 import { authCopy } from "@/content/auth";
+import { authApi } from "@/lib/auth/client";
 import { LOGIN_PATH } from "@/lib/auth/paths";
 import { formatPhone, normalizePhone } from "@/lib/auth/phone";
 import { forgotSchema, newPasswordSchema } from "@/lib/auth/schemas";
@@ -32,6 +33,7 @@ export default function ForgotPasswordForm({ initialPhone }: { initialPhone: str
   const sendCode = useSendResetCode();
   const verify = useVerifyPhone();
   const logout = useLogout();
+  useEndResetSessionOnLeave(step.name === "password");
 
   if (step.name === "code")
     return (
@@ -56,6 +58,25 @@ export default function ForgotPasswordForm({ initialPhone }: { initialPhone: str
       />
     );
   return <RequestCode initialPhone={initialPhone} onSent={(phone) => setStep({ name: "code", phone })} />;
+}
+
+/**
+ * Verifying the texted code signs the user in, only so they can choose a new password. If they leave the last step
+ * without doing so (another page, closing the tab), end that session in this browser instead of leaving them signed in.
+ */
+function useEndResetSessionOnLeave(active: boolean) {
+  const pending = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!active) return;
+    // A remount right after the cleanup (React's development double run) cancels the sign-out scheduled below.
+    window.clearTimeout(pending.current);
+    const end = () => void authApi.logout(false).catch(() => undefined);
+    window.addEventListener("pagehide", end);
+    return () => {
+      window.removeEventListener("pagehide", end);
+      pending.current = window.setTimeout(end, 0);
+    };
+  }, [active]);
 }
 
 function RequestCode({ initialPhone, onSent }: { initialPhone: string; onSent: (phone: string) => void }) {

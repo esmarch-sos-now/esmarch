@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Container } from '@/components/site/primitives'
 import { footer } from '@/content/landing'
+import CopyrightYear from './CopyrightYear'
 import Logo from './Logo'
 
 export default function Footer() {
@@ -31,7 +32,7 @@ export default function Footer() {
         </nav>
       </Container>
       <Container className="mt-6 flex flex-wrap justify-between gap-2.5 border-t border-white/12 pt-4 text-xs text-white/55">
-        <span>© {new Date().getFullYear()} SOS NOW · {developer}</span>
+        <span>© <CopyrightYear /> SOS NOW · {developer}</span>
         <span>Trong nguy hiểm tính mạng, hãy gọi <a className="underline" href="tel:115">115</a>.</span>
       </Container>
     </footer>

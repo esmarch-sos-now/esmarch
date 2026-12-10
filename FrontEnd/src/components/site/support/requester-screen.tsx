@@ -71,6 +71,8 @@ export default function RequesterScreen() {
   const [formError, setFormError] = useState("");
   const [mediaNote, setMediaNote] = useState("");
   const [demoCenter, setDemoCenter] = useState<Point | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
 
   // Signed in with a phone account: the helper calls back the account's number (already verified by SMS at sign-up).
   // Signed out: the number is typed, since asking for help must never wait for a sign-in.
@@ -112,6 +114,7 @@ export default function RequesterScreen() {
     const state = await fetchRequesterState(request);
     if (state) apply(state);
     else finish("expired");
+    // A failed poll (network, 5xx) throws and useSupportChannel retries; only a gone request (404/410) ends it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
   const { status: socketStatus } = useSupportChannel({
@@ -131,7 +134,8 @@ export default function RequesterScreen() {
     event.preventDefault();
     setFormError("");
     if (!position) return setFormError(c.needLocation);
-    if (!/^\+?[0-9]{8,15}$/.test(phone.replace(/[\s.-]/g, ""))) return setFormError(c.badPhone);
+    const contactPhone = phone.replace(/[\s.-]/g, "");
+    if (!/^\+?[0-9]{8,15}$/.test(contactPhone)) return setFormError(c.badPhone);
     if (!hasDescription(report)) return setFormError(c.needDescription);
     if (!consent) return setFormError(c.needConsent);
     if (DEMO_RESPONDERS_ENABLED) {
@@ -143,7 +147,7 @@ export default function RequesterScreen() {
     const result = await createSupportRequest({
       latitude: position.lat,
       longitude: position.lng,
-      contactPhone: phone,
+      contactPhone,
       // Every ready supporter is invited (see CITY_AREA); they get the exact place once they accept.
       area: CITY_AREA,
       description: report.text.trim() || undefined,
@@ -176,17 +180,26 @@ export default function RequesterScreen() {
   };
 
   const cancel = async () => {
-    if (!request) return;
-    await cancelSupportRequest(request);
+    if (!request || cancelling) return;
+    setCancelling(true);
+    setCancelError("");
+    const cancelled = await cancelSupportRequest(request);
+    setCancelling(false);
+    // On failure the request stays open (and saved), so the user can retry or keep waiting.
+    if (!cancelled) return setCancelError(c.cancelFailed);
     finish("cancelled");
   };
 
+  // Back to an empty form. The previous report's preview URLs were revoked when the form unmounted, so it is not reused.
   const restart = () => {
     setRequest(null);
     setInfo(null);
     setDemoCenter(null);
     setMediaNote("");
     setNoOneYet(false);
+    setCancelError("");
+    setReport(emptyReport);
+    setConsent(false);
     setPhase("form");
   };
 
@@ -283,7 +296,10 @@ export default function RequesterScreen() {
                 </div>
               </div>
             )}
-            <Button variant="outline" onClick={cancel} className="mt-5 rounded-full">{c.cancel}</Button>
+            {cancelError && <p className="mt-4 max-w-115 text-sm font-semibold text-brand" role="alert">{cancelError}</p>}
+            <Button variant="outline" onClick={cancel} disabled={cancelling} aria-busy={cancelling} className="mt-5 rounded-full">
+              {cancelling && <Loader2 aria-hidden="true" className="animate-spin" />} {c.cancel}
+            </Button>
           </section>
         )}
 
@@ -300,8 +316,11 @@ export default function RequesterScreen() {
                 <Button asChild className="rounded-full font-bold [&_svg]:size-4">
                   <a href={`tel:${responder.contactPhone}`}><Phone aria-hidden="true" /> {c.callResponder} {formatPhone(responder.contactPhone)}</a>
                 </Button>
-                <Button variant="outline" onClick={cancel} className="rounded-full">{c.cancel}</Button>
+                <Button variant="outline" onClick={cancel} disabled={cancelling} aria-busy={cancelling} className="rounded-full">
+                  {cancelling && <Loader2 aria-hidden="true" className="animate-spin" />} {c.cancel}
+                </Button>
               </div>
+              {cancelError && <p className="mt-2.5 text-sm font-semibold text-brand" role="alert">{cancelError}</p>}
             </div>
             <PointMap me={position} other={responderPoint} label={c.responderPin} />
           </section>
@@ -321,7 +340,7 @@ export default function RequesterScreen() {
             <div className="mt-4 flex flex-wrap justify-center gap-2.5">
               <Button asChild className="rounded-full font-bold"><a href="tel:115">Gọi 115</a></Button>
               <Button asChild variant="outline" className="rounded-full"><Link href="/app/co-so-y-te">{c.facilities}</Link></Button>
-              <Button variant="outline" onClick={() => setPhase("form")} className="rounded-full">{c.retry}</Button>
+              <Button variant="outline" onClick={restart} className="rounded-full">{c.retry}</Button>
             </div>
           </section>
         )}

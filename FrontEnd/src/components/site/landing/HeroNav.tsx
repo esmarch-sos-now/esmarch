@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import Link from 'next/link'
 import { Menu, X } from 'lucide-react'
+import AuthCta from '@/components/auth/auth-cta'
 import Logo from './Logo'
 import { navLinks } from '@/content/landing'
 import { cn } from '@/lib/utils'
@@ -53,16 +53,13 @@ export default function HeroNav() {
             </li>
           ))}
         </ul>
-        <div className="ml-auto flex items-center gap-[calc(13*var(--u))] max-lp:m-0 max-lp:justify-between max-lp:border-t max-lp:border-white/12 max-lp:px-1 max-lp:pt-2 max-lp:pb-0.5">
-          <Link href="/dang-ky" onClick={close} className={cn(navText, 'max-lp:px-2.5 max-lp:py-2')}>Đăng ký</Link>
-          <Link
-            href="/dang-nhap"
-            onClick={close}
-            className="inline-flex h-[calc(42*var(--u))] items-center rounded-full bg-white px-[calc(22*var(--u))] text-[calc(18*var(--u))] leading-none font-semibold text-[#111] no-underline transition-shadow duration-200 hover:shadow-[0_6px_20px_rgba(255,255,255,.2)] max-lp:h-10.5 max-lp:px-4.5 max-lp:text-[15px]"
-          >
-            Đăng nhập
-          </Link>
-        </div>
+        {/* Đăng ký / Đăng nhập, or the account and "Vào ứng dụng" once signed in */}
+        <AuthCta
+          onNavigate={close}
+          className="ml-auto flex items-center gap-[calc(13*var(--u))] max-lp:m-0 max-lp:justify-between max-lp:border-t max-lp:border-white/12 max-lp:px-1 max-lp:pt-2 max-lp:pb-0.5"
+          linkClassName={cn(navText, 'max-lp:px-2.5 max-lp:py-2')}
+          buttonClassName="inline-flex h-[calc(42*var(--u))] shrink-0 items-center rounded-full bg-white px-[calc(22*var(--u))] text-[calc(18*var(--u))] leading-none font-semibold text-[#111] no-underline transition-shadow duration-200 hover:shadow-[0_6px_20px_rgba(255,255,255,.2)] max-lp:h-10.5 max-lp:px-4.5 max-lp:text-[15px]"
+        />
       </nav>
       <button
         type="button"

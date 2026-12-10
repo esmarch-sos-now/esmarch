@@ -19,6 +19,14 @@ const MODE_LABEL: Record<Mode, string> = {
   speaking: "Đang nói",
 };
 
+/** Text of the last line said by `speaker`. A plain loop: Array.prototype.findLast throws on iOS Safari before 15.4. */
+function lastLineOf<T extends { speaker: string; text: string }>(lines: readonly T[], speaker: T["speaker"]): string | undefined {
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (lines[index].speaker === speaker) return lines[index].text;
+  }
+  return undefined;
+}
+
 // The first-aid voice assistant: the demo's full-screen dark layout, a hero with the orb until a guide opens,
 // then the 3D guide on stage with the orb docked underneath.
 export default function Assistant() {
@@ -39,8 +47,8 @@ export default function Assistant() {
   const bands = speaking ? meters.assistant.bands : meters.user.bands;
   const level = speaking ? meters.assistant.level : listening ? meters.user.level : () => 0;
 
-  const lastAssistant = call.lines.findLast((line) => line.speaker === "assistant")?.text;
-  const lastUser = call.lines.findLast((line) => line.speaker === "user")?.text;
+  const lastAssistant = lastLineOf(call.lines, "assistant");
+  const lastUser = lastLineOf(call.lines, "user");
   const caption = live ? lastAssistant : status === "ended" ? assistantScreen.ended : undefined;
 
   const hold = live && call.talkMode === "hold";

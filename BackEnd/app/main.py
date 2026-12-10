@@ -45,7 +45,15 @@ async def lifespan(_: FastAPI):
 
 def create_app() -> FastAPI:
     s = get_settings()
-    app = FastAPI(title="Esmarch API", version="0.2.0", lifespan=lifespan)
+    docs = s.docs_enabled  # off in production unless API_DOCS=true: the schema maps every endpoint
+    app = FastAPI(
+        title="Esmarch API",
+        version="0.2.0",
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
     errors.install(app)
     # Added first = inner. CORS is added last so it is outermost and also decorates 426/429 responses.
     app.add_middleware(
@@ -54,6 +62,7 @@ def create_app() -> FastAPI:
         requests=s.public_api_rate_limit_requests,
         window_seconds=s.public_api_rate_limit_window_seconds,
         max_clients=s.public_api_max_clients,
+        client_ip_header=s.client_ip_header,
     )
     app.add_middleware(
         CORSMiddleware,

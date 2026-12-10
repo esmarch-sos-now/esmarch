@@ -63,11 +63,12 @@ def available(request: Availability, session: Db, authorization: Auth = None) ->
     return support.available(session, authorization, request)
 
 
-@router.get("/responders/nearby", response_model=list[NearbyResponder])
+@router.get("/responders/nearby", response_model=list[NearbyResponder], dependencies=[Depends(require_auth_configured)])
 def nearby(
     lat: Lat,
     lng: Lng,
     session: Db,
+    _: AdminUser,
     radius: Radius = 5000,
     limit: Limit = 5,
     skill: Skill = Skill.FIRST_AID,
@@ -82,8 +83,8 @@ def inbox(session: Db, authorization: Auth = None) -> list[dict]:
 
 
 @router.post("/support-requests", status_code=201)
-def create(request: CreateSupportRequest, session: Db) -> dict:
-    return support.create(session, request)
+def create(body: CreateSupportRequest, request: Request, session: Db) -> dict:
+    return support.create(session, body, client_ip(request, get_settings().client_ip_header))
 
 
 @router.get("/support-requests/{request_id}")

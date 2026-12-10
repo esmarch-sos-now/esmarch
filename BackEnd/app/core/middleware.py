@@ -1,23 +1,34 @@
 """Public API policy: no-store caching, HTTPS enforcement, HSTS and per-IP rate limiting.
 
-Pure ASGI so it also covers 404/405 responses. Client IP and scheme come from scope, which uvicorn only
-rewrites from X-Forwarded-* when the peer is in --forwarded-allow-ips; raw headers are never trusted here.
+Pure ASGI so it also covers 404/405 responses. The scheme comes from scope, which uvicorn only rewrites from
+X-Forwarded-* when the peer is in --forwarded-allow-ips. The client IP is the CLIENT_IP_HEADER set by the trusted
+frontend proxy (every browser request arrives through it, so the TCP peer would put everyone in one bucket), else the
+TCP peer; no other raw header is trusted here.
 """
 
 import math
 
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.errors import problem
-from app.core.ratelimit import IpRateLimiter
+from app.core.ratelimit import IpRateLimiter, client_ip
 
 
 class PublicApiMiddleware:
     def __init__(
-        self, app: ASGIApp, *, require_https: bool, requests: int, window_seconds: float, max_clients: int
+        self,
+        app: ASGIApp,
+        *,
+        require_https: bool,
+        requests: int,
+        window_seconds: float,
+        max_clients: int,
+        client_ip_header: str = "",
     ) -> None:
         self.app = app
         self.require_https = require_https
+        self.client_ip_header = client_ip_header
         self.window = window_seconds
         self.limiter = IpRateLimiter(requests, window_seconds, max_clients)
 
@@ -41,10 +52,8 @@ class PublicApiMiddleware:
         if secure:
             headers["Strict-Transport-Security"] = "max-age=31536000"
 
-        limited = path != "/api/health" and path != "/api/alerts" and not path.startswith("/api/alerts/")
-        if limited and scope["method"] != "OPTIONS":
-            client = scope.get("client")
-            ip = client[0] if client else "unknown"
+        if path != "/api/health" and scope["method"] != "OPTIONS":
+            ip = client_ip(Request(scope), self.client_ip_header)
             if not self.limiter.allow(ip):
                 retry = str(max(1, math.floor(self.window) + 1))
                 return await respond(429, "Too many requests. Please retry later.", {**headers, "Retry-After": retry})

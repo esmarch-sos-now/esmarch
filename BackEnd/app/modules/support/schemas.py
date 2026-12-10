@@ -1,4 +1,4 @@
-from datetime import datetime
+from pydantic import AwareDatetime
 
 from app.common.schemas import CamelModel
 from app.modules.guides.schemas import Audience
@@ -9,7 +9,7 @@ class Enrollment(CamelModel):
     display_name: str | None = None
     contact_phone: str | None = None
     skills: list[Skill] | None = None
-    verified_at: datetime | None = None
+    verified_at: AwareDatetime | None = None  # with an offset: it is compared with the server's UTC clock
     verification_source: str | None = None
 
 
